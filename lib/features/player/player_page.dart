@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -13,13 +12,14 @@ import '../../design/icons.dart';
 import '../../design/motion.dart';
 import '../../design/typography.dart';
 import '../../design/widgets/focusable_item.dart';
-import '../../design/widgets/glass_surface.dart';
 import '../../player/pip.dart';
 import '../../player/playback_engine.dart';
 import '../../player/player_controller.dart';
 import '../../player/player_intents.dart';
+import '../../player/player_prefs.dart';
 import '../../player/subtitle_style.dart';
 import '../../shell/input_mode.dart';
+import '../details/playback_session.dart';
 import 'widgets/playback_overlays.dart';
 import 'widgets/player_scrubber.dart';
 import 'widgets/track_panel.dart';
@@ -235,6 +235,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           return null;
         },
       ),
+      SeekShortIntent: CallbackAction<SeekShortIntent>(
+        onInvoke: (intent) {
+          final length = ref.read(skipLengthProvider).duration;
+          unawaited(controller.seekBy(intent.forward ? length : -length));
+          _showControls();
+          return null;
+        },
+      ),
       VolumeIntent: CallbackAction<VolumeIntent>(
         onInvoke: (intent) {
           unawaited(controller.nudgeVolume(intent.delta));
@@ -282,6 +290,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           return null;
         },
       ),
+      NextEpisodeIntent: CallbackAction<NextEpisodeIntent>(
+        onInvoke: (_) {
+          unawaited(ref.read(playbackSessionProvider.notifier).playNext());
+          _showControls();
+          return null;
+        },
+      ),
       ExitPlayerIntent: CallbackAction<ExitPlayerIntent>(
         onInvoke: (_) {
           _exit();
@@ -323,7 +338,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    controller.engine.buildVideo(),
+                    controller.engine.buildVideo(fit: ref.watch(videoFitProvider).boxFit),
                     if (!controller.engine.rendersSubtitles) const _CueOverlay(),
                     _GestureLayer(
                       mode: mode,
@@ -393,7 +408,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }
 }
 
-class _GestureLayer extends StatelessWidget {
+class _GestureLayer extends ConsumerWidget {
   const _GestureLayer({required this.mode, required this.onTap, required this.onSeek});
 
   final InputMode mode;
@@ -401,10 +416,12 @@ class _GestureLayer extends StatelessWidget {
   final ValueChanged<Duration> onSeek;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (!mode.isTouch) {
       return GestureDetector(behavior: HitTestBehavior.translucent, onTap: onTap);
     }
+
+    final skip = ref.watch(skipLengthProvider).duration;
 
     return Row(
       children: [
@@ -412,14 +429,14 @@ class _GestureLayer extends StatelessWidget {
           child: GestureDetector(
             behavior: HitTestBehavior.translucent,
             onTap: onTap,
-            onDoubleTap: () => onSeek(shortRewind),
+            onDoubleTap: () => onSeek(-skip),
           ),
         ),
         Expanded(
           child: GestureDetector(
             behavior: HitTestBehavior.translucent,
             onTap: onTap,
-            onDoubleTap: () => onSeek(shortSeek),
+            onDoubleTap: () => onSeek(skip),
           ),
         ),
       ],
@@ -451,6 +468,7 @@ class _Controls extends ConsumerWidget {
     final controller = ref.read(playerControllerProvider.notifier);
     final playerState = ref.watch(playerControllerProvider);
     final target = playerState.target;
+    final session = ref.watch(playbackSessionProvider);
     final position = ref.watch(playerPositionProvider).value ?? Duration.zero;
     final duration = ref.watch(playerDurationProvider).value ?? Duration.zero;
     final playing =
@@ -480,28 +498,34 @@ class _Controls extends ConsumerWidget {
                           onInteract();
                         },
                       )
-                    : _CentreControls(
-                        playing: playing,
-                        playFocus: playFocus,
-                        onToggle: () {
-                          unawaited(controller.togglePlay());
-                          onInteract();
-                        },
-                        onSeek: (delta) {
-                          unawaited(controller.seekBy(delta));
-                          onInteract();
-                        },
-                      ),
+                    : const SizedBox.shrink(),
               ),
             ),
             _BottomBar(
               mode: mode,
               fullscreen: fullscreen,
+              playing: playing,
+              playFocus: playFocus,
+              hasNextEpisode: session?.nextEpisode != null,
+              isEpisode: session?.isEpisode ?? false,
+              quality: session?.current?.quality,
               onToggleFullscreen: onToggleFullscreen,
               position: position,
               duration: duration,
               onSeek: (value) {
                 unawaited(controller.seekTo(value));
+                onInteract();
+              },
+              onSeekBy: (delta) {
+                unawaited(controller.seekBy(delta));
+                onInteract();
+              },
+              onTogglePlay: () {
+                unawaited(controller.togglePlay());
+                onInteract();
+              },
+              onNextEpisode: () {
+                unawaited(ref.read(playbackSessionProvider.notifier).playNext());
                 onInteract();
               },
               onOpenPanel: onOpenPanel,
@@ -565,75 +589,47 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-class _CentreControls extends StatelessWidget {
-  const _CentreControls({
-    required this.playing,
-    required this.playFocus,
-    required this.onToggle,
-    required this.onSeek,
-  });
-
-  final bool playing;
-  final FocusNode playFocus;
-  final VoidCallback onToggle;
-  final ValueChanged<Duration> onSeek;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _RoundButton(
-          icon: VesperIcons.replay10,
-          size: 34,
-          onTap: () => onSeek(shortRewind),
-          label: 'Back 10 seconds',
-        ),
-        const SizedBox(width: 28),
-        _RoundButton(
-          icon: playing ? VesperIcons.pause : VesperIcons.play,
-          size: 48,
-          filled: true,
-          autofocus: true,
-          focusNode: playFocus,
-          onTap: onToggle,
-          label: playing ? 'Pause' : 'Play',
-        ),
-        const SizedBox(width: 28),
-        _RoundButton(
-          icon: VesperIcons.forward10,
-          size: 34,
-          onTap: () => onSeek(shortSeek),
-          label: 'Forward 10 seconds',
-        ),
-      ],
-    );
-  }
-}
-
-class _BottomBar extends StatelessWidget {
+class _BottomBar extends ConsumerWidget {
   const _BottomBar({
     required this.mode,
     required this.fullscreen,
+    required this.playing,
+    required this.playFocus,
+    required this.hasNextEpisode,
+    required this.isEpisode,
+    required this.quality,
     required this.onToggleFullscreen,
     required this.position,
     required this.duration,
     required this.onSeek,
+    required this.onSeekBy,
+    required this.onTogglePlay,
+    required this.onNextEpisode,
     required this.onOpenPanel,
   });
 
   final InputMode mode;
   final bool fullscreen;
+  final bool playing;
+  final FocusNode playFocus;
+  final bool hasNextEpisode;
+  final bool isEpisode;
+  final String? quality;
   final VoidCallback onToggleFullscreen;
   final Duration position;
   final Duration duration;
   final ValueChanged<Duration> onSeek;
+  final ValueChanged<Duration> onSeekBy;
+  final VoidCallback onTogglePlay;
+  final VoidCallback onNextEpisode;
   final ValueChanged<PlayerPanel> onOpenPanel;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final skip = ref.watch(skipLengthProvider).duration;
+
     return Padding(
-      padding: EdgeInsets.fromLTRB(mode.isTouch ? 18 : 26, 0, mode.isTouch ? 18 : 26, 18),
+      padding: EdgeInsets.fromLTRB(mode.isTouch ? 14 : 22, 0, mode.isTouch ? 14 : 22, 14),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -644,47 +640,73 @@ class _BottomBar extends StatelessWidget {
             compact: mode.isTouch,
             focusable: !mode.isTv,
           ),
-          const SizedBox(height: 4),
-          GlassSurface(
-            overVideo: true,
-            shape: const LiquidRoundedSuperellipse(borderRadius: 22),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  _LabelledButton(
-                    icon: VesperIcons.subtitles,
-                    label: 'Subtitles',
-                    compact: mode.isTouch,
-                    onTap: () => onOpenPanel(PlayerPanel.subtitles),
-                  ),
-                  _LabelledButton(
-                    icon: VesperIcons.audioTrack,
-                    label: 'Audio',
-                    compact: mode.isTouch,
-                    onTap: () => onOpenPanel(PlayerPanel.audio),
-                  ),
-                  _LabelledButton(
-                    icon: VesperIcons.quality,
-                    label: 'Quality',
-                    compact: mode.isTouch,
-                    onTap: () => onOpenPanel(PlayerPanel.quality),
-                  ),
-                  _LabelledButton(
-                    icon: VesperIcons.speed,
-                    label: 'Speed',
-                    compact: mode.isTouch,
-                    onTap: () => onOpenPanel(PlayerPanel.speed),
-                  ),
-                  _FullscreenButton(
-                    fullscreen: fullscreen,
-                    onTap: onToggleFullscreen,
-                    compact: mode.isTouch,
-                  ),
-                ],
+          const SizedBox(height: 2),
+          Row(
+            children: [
+              _IconBtn(
+                icon: playing ? VesperIcons.pause : VesperIcons.play,
+                label: playing ? 'Pause' : 'Play',
+                tv: mode.isTv,
+                autofocus: true,
+                focusNode: playFocus,
+                onTap: onTogglePlay,
               ),
-            ),
+              _IconBtn(
+                icon: VesperIcons.replay10,
+                label: 'Back ${skip.inSeconds} seconds',
+                tv: mode.isTv,
+                onTap: () => onSeekBy(-skip),
+              ),
+              _IconBtn(
+                icon: VesperIcons.forward10,
+                label: 'Forward ${skip.inSeconds} seconds',
+                tv: mode.isTv,
+                onTap: () => onSeekBy(skip),
+              ),
+              if (hasNextEpisode)
+                _IconBtn(
+                  icon: VesperIcons.next,
+                  label: 'Next episode',
+                  tv: mode.isTv,
+                  onTap: onNextEpisode,
+                ),
+              const _VolumeControl(),
+              if (duration > Duration.zero) ...[
+                const SizedBox(width: 4),
+                _TimeText(position: position, duration: duration),
+                if (!mode.isTouch) ...[
+                  const SizedBox(width: 12),
+                  _EndsAt(remaining: duration - position),
+                ],
+              ],
+              const Spacer(),
+              if (isEpisode)
+                _IconBtn(
+                  icon: VesperIcons.episodes,
+                  label: 'Episodes',
+                  tv: mode.isTv,
+                  onTap: () => onOpenPanel(PlayerPanel.episodes),
+                ),
+              _IconBtn(
+                icon: VesperIcons.subtitles,
+                label: 'Subtitles',
+                tv: mode.isTv,
+                onTap: () => onOpenPanel(PlayerPanel.subtitles),
+              ),
+              _IconBtn(
+                icon: VesperIcons.settings,
+                label: 'Settings',
+                tv: mode.isTv,
+                badge: quality,
+                onTap: () => onOpenPanel(PlayerPanel.settings),
+              ),
+              _IconBtn(
+                icon: fullscreen ? VesperIcons.fullscreenExit : VesperIcons.fullscreen,
+                label: fullscreen ? 'Leave full screen' : 'Full screen',
+                tv: mode.isTv,
+                onTap: onToggleFullscreen,
+              ),
+            ],
           ),
         ],
       ),
@@ -692,98 +714,194 @@ class _BottomBar extends StatelessWidget {
   }
 }
 
-class _RoundButton extends StatelessWidget {
-  const _RoundButton({
+class _IconBtn extends StatelessWidget {
+  const _IconBtn({
     required this.icon,
-    required this.size,
-    required this.onTap,
     required this.label,
-    this.filled = false,
+    required this.onTap,
+    this.tv = false,
     this.autofocus = false,
     this.focusNode,
+    this.badge,
   });
 
   final IconData icon;
-  final double size;
-  final VoidCallback onTap;
   final String label;
-  final bool filled;
+  final VoidCallback onTap;
+  final bool tv;
   final bool autofocus;
   final FocusNode? focusNode;
+  final String? badge;
 
   @override
   Widget build(BuildContext context) {
+    final size = tv ? 46.0 : 38.0;
     return FocusableItem(
       onActivate: onTap,
       autofocus: autofocus,
       focusNode: focusNode,
-      borderRadius: size,
+      borderRadius: size / 2,
+      scaleOnFocus: false,
       semanticLabel: label,
-      child: Container(
-        width: size * 1.7,
-        height: size * 1.7,
-        decoration: BoxDecoration(
-          color: filled ? VesperColors.accent : Colors.black.withValues(alpha: 0.42),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(
-          icon,
-          size: size,
-          color: filled ? VesperColors.canvas : VesperColors.textPrimary,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Icon(icon, size: tv ? 24 : 21, color: VesperColors.textHover),
+            if (badge != null && badge!.isNotEmpty)
+              Positioned(
+                right: 0,
+                top: 2,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: VesperColors.accent,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    badge!,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      color: VesperColors.canvas,
+                      height: 1,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _LabelledButton extends StatelessWidget {
-  const _LabelledButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.compact = false,
-  });
+class _TimeText extends StatefulWidget {
+  const _TimeText({required this.position, required this.duration});
 
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool compact;
+  final Duration position;
+  final Duration duration;
+
+  @override
+  State<_TimeText> createState() => _TimeTextState();
+}
+
+class _TimeTextState extends State<_TimeText> {
+  bool _showRemaining = false;
+
+  static String _clock(Duration value) {
+    final h = value.inHours;
+    final m = value.inMinutes.remainder(60).toString().padLeft(h > 0 ? 2 : 1, '0');
+    final s = value.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (compact) {
-      return FocusableItem(
-        onActivate: onTap,
-        borderRadius: 24,
-        scaleOnFocus: false,
-        semanticLabel: label,
-        child: Container(
-          width: 48,
-          height: 48,
-          alignment: Alignment.center,
-          child: Icon(icon, size: 24, color: VesperColors.textHover),
-        ),
-      );
-    }
+    final remaining = widget.duration - widget.position;
+    final label = _showRemaining
+        ? '-${_clock(remaining < Duration.zero ? Duration.zero : remaining)}'
+        : '${_clock(widget.position)} / ${_clock(widget.duration)}';
 
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: FocusableItem(
-        onActivate: onTap,
-        borderRadius: 10,
-        scaleOnFocus: false,
-        semanticLabel: label,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 21, color: VesperColors.textHover),
-              const SizedBox(width: 7),
-              Text(label, style: VesperType.label.copyWith(color: VesperColors.textHover)),
-            ],
+    return FocusableItem(
+      onActivate: () => setState(() => _showRemaining = !_showRemaining),
+      borderRadius: 8,
+      scaleOnFocus: false,
+      semanticLabel: 'Playback time',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Text(label, style: VesperType.meta.copyWith(color: VesperColors.textSecondary)),
+      ),
+    );
+  }
+}
+
+class _EndsAt extends StatelessWidget {
+  const _EndsAt({required this.remaining});
+
+  final Duration remaining;
+
+  static String _clock(DateTime value) {
+    final hour24 = value.hour;
+    final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
+    final minute = value.minute.toString().padLeft(2, '0');
+    return '$hour12:$minute ${hour24 >= 12 ? 'PM' : 'AM'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clamped = remaining < Duration.zero ? Duration.zero : remaining;
+    final endsAt = DateTime.now().add(clamped);
+    return Text(
+      'Ends at ${_clock(endsAt)}',
+      style: VesperType.meta.copyWith(color: VesperColors.textTertiary),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+class _VolumeControl extends ConsumerStatefulWidget {
+  const _VolumeControl();
+
+  @override
+  ConsumerState<_VolumeControl> createState() => _VolumeControlState();
+}
+
+class _VolumeControlState extends ConsumerState<_VolumeControl> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = ref.watch(inputModeProvider);
+    final controller = ref.read(playerControllerProvider.notifier);
+    final volume = ref.watch(
+      playerControllerProvider.select((_) => controller.engine.state.volume),
+    );
+    final muted = volume <= 0;
+
+    final button = _IconBtn(
+      icon: muted ? VesperIcons.volumeMuted : VesperIcons.volume,
+      label: muted ? 'Unmute' : 'Mute',
+      tv: mode.isTv,
+      onTap: () => unawaited(controller.toggleMute()),
+    );
+
+    if (!mode.usesPointer) return button;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _expanded = true),
+      onExit: (_) => setState(() => _expanded = false),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button,
+          AnimatedContainer(
+            duration: VesperMotion.fast,
+            width: _expanded ? 84 : 0,
+            child: _expanded
+                ? SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      overlayShape: SliderComponentShape.noOverlay,
+                      activeTrackColor: VesperColors.textHover,
+                      inactiveTrackColor: VesperColors.surfaceHover,
+                      thumbColor: VesperColors.textHover,
+                    ),
+                    child: Slider(
+                      value: volume.clamp(0, 100),
+                      min: 0,
+                      max: 100,
+                      onChanged: (value) => unawaited(controller.setVolume(value)),
+                    ),
+                  )
+                : null,
           ),
-        ),
+        ],
       ),
     );
   }
@@ -874,42 +992,6 @@ class _PlayerError extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FullscreenButton extends StatelessWidget {
-  const _FullscreenButton({required this.fullscreen, required this.onTap, this.compact = false});
-
-  final bool fullscreen;
-  final VoidCallback onTap;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final size = compact ? 48.0 : 42.0;
-    return FocusableItem(
-      onActivate: onTap,
-      borderRadius: compact ? size / 2 : 8,
-      scaleOnFocus: false,
-      semanticLabel: fullscreen ? 'Leave full screen' : 'Full screen',
-      child: Tooltip(
-        message: fullscreen ? 'Leave full screen  F' : 'Full screen  F',
-        child: Container(
-          width: size,
-          height: size,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: compact ? Colors.transparent : Colors.black.withValues(alpha: 0.35),
-            borderRadius: BorderRadius.circular(compact ? size / 2 : 8),
-          ),
-          child: Icon(
-            fullscreen ? VesperIcons.fullscreenExit : VesperIcons.fullscreen,
-            size: 24,
-            color: VesperColors.textPrimary,
           ),
         ),
       ),
@@ -1036,6 +1118,7 @@ class _TextCue extends ConsumerWidget {
               text,
               textAlign: TextAlign.center,
               style: TextStyle(
+                fontFamily: 'Inter',
                 color: colour,
                 fontSize: fontSize,
                 height: 1.25,

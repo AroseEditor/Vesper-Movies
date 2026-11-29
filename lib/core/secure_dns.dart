@@ -226,16 +226,16 @@ class StreamTunnel {
 
   static StreamTunnel? get running => _instance;
 
-  static bool routePlayback = true;
+  static bool routePlayback = false;
 
   static const _routeKey = 'net.route_playback';
 
   static Future<void> loadPreference() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      routePlayback = prefs.getBool(_routeKey) ?? true;
+      routePlayback = prefs.getBool(_routeKey) ?? false;
     } on Object {
-      routePlayback = true;
+      routePlayback = false;
     }
   }
 

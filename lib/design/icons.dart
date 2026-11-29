@@ -25,6 +25,13 @@ abstract final class VesperIcons {
   static const audioTrack = Icons.graphic_eq_rounded;
   static const quality = Icons.high_quality_rounded;
   static const speed = Icons.speed_rounded;
+  static const episodes = Icons.video_library_rounded;
+  static const skipLength = Icons.fast_forward_rounded;
+  static const sleepTimer = Icons.bedtime_rounded;
+  static const autoplay = Icons.toggle_on_rounded;
+  static const videoFit = Icons.aspect_ratio_rounded;
+  static const volumeBoost = Icons.volume_up_rounded;
+  static const sound = Icons.speaker_rounded;
 
   static const add = Icons.add_rounded;
   static const check = Icons.check_rounded;

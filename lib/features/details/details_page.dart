@@ -112,8 +112,6 @@ class _DetailsBody extends ConsumerWidget {
     int seasonNo = 0,
     int episodeNo = 0,
   }) async {
-    if (!data.isPlayable) return;
-
     await launchPlayback(
       context,
       item: data.item,
@@ -132,8 +130,6 @@ class _DetailsBody extends ConsumerWidget {
     int seasonNo = 0,
     int episodeNo = 0,
   }) async {
-    if (!data.isPlayable) return;
-
     await showReleaseSheet(
       context,
       ref: ref,
@@ -192,7 +188,7 @@ class _DetailsBody extends ConsumerWidget {
             item: data.item,
             details: details,
             mode: mode,
-            playable: data.isPlayable,
+            playable: true,
             matchLabel: data.isPlayable || data.matchesPending ? data.sourceLabel : null,
             playLabel: playLabel,
             progress: heroProgress,
@@ -254,7 +250,7 @@ class _DetailsBody extends ConsumerWidget {
                 return EpisodeTile(
                   episode: episode,
                   mode: mode,
-                  enabled: data.isPlayable,
+                  enabled: true,
                   progress: watched == null ? null : (watched.completed ? 1.0 : watched.progress),
                   watched: watched?.completed ?? false,
                   onToggleWatched: () => ref
@@ -265,15 +261,13 @@ class _DetailsBody extends ConsumerWidget {
                         season: episode.season,
                         episode: episode.number,
                       ),
-                  onDownload: data.isPlayable
-                      ? () => _streams(
-                          context,
-                          ref,
-                          seasons,
-                          seasonNo: episode.season,
-                          episodeNo: episode.number,
-                        )
-                      : null,
+                  onDownload: () => _streams(
+                    context,
+                    ref,
+                    seasons,
+                    seasonNo: episode.season,
+                    episodeNo: episode.number,
+                  ),
                   onPlay: () =>
                       _play(context, seasons, seasonNo: episode.season, episodeNo: episode.number),
                 );

@@ -1,7 +1,7 @@
 name: vesper_movies
 description: Find, stream and download movies, series and live TV on desktop, phone and TV.
 publish_to: 'none'
-version: 0.7.1+39
+version: 0.8.0+40
 
 authors:
   - ayush.ue5
@@ -60,6 +60,35 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon.png
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Variable.ttf
+          weight: 400
+        - asset: assets/fonts/Inter-Variable.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-Variable.ttf
+          weight: 600
+        - asset: assets/fonts/Inter-Variable.ttf
+          weight: 700
+        - asset: assets/fonts/Inter-Variable.ttf
+          weight: 800
+        - asset: assets/fonts/Inter-Variable.ttf
+          weight: 900
+    - family: Mona Sans
+      fonts:
+        - asset: assets/fonts/MonaSans-Regular.otf
+          weight: 400
+        - asset: assets/fonts/MonaSans-Medium.otf
+          weight: 500
+        - asset: assets/fonts/MonaSans-SemiBold.otf
+          weight: 600
+        - asset: assets/fonts/MonaSans-Bold.otf
+          weight: 700
+        - asset: assets/fonts/MonaSans-ExtraBold.otf
+          weight: 800
+        - asset: assets/fonts/MonaSans-Black.otf
+          weight: 900
 
 flutter_launcher_icons:
   image_path: assets/icon.png

@@ -5,6 +5,7 @@ import 'anizone_source.dart';
 import 'bollyflix_source.dart';
 import 'downloadhub_source.dart';
 import 'filmycab_source.dart';
+import 'flicx_source.dart';
 import 'hdhub4u_source.dart';
 import 'hdmovie2_source.dart';
 import 'masterchef_source.dart';
@@ -20,6 +21,7 @@ import 'vegamovies_source.dart';
 
 Map<ProviderKind, LinkSource> buildLinkSources(Web web) {
   final sources = <LinkSource>[
+    FliCxSource(web),
     HdHub4uSource(web),
     VegaMoviesSource(web),
     MoviesDriveSource(web),

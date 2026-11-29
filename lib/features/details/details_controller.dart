@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -207,7 +209,14 @@ class EpisodeRef {
 
 final _releasesCache = MemoCache<String, List<Release>>(ttl: const Duration(minutes: 20));
 
-Future<List<Release>> gatherReleases(Ref ref, EpisodeRef target, {CancelToken? cancel}) async {
+const _raceWindow = Duration(milliseconds: 2500);
+
+Future<List<Release>> gatherReleases(
+  Ref ref,
+  EpisodeRef target, {
+  CancelToken? cancel,
+  void Function(List<Release>)? onMore,
+}) async {
   final cacheKey = '${target.item.id}:${target.season}:${target.episode}';
   final cached = _releasesCache.peek(cacheKey);
   if (cached != null) return cached;
@@ -240,11 +249,9 @@ Future<List<Release>> gatherReleases(Ref ref, EpisodeRef target, {CancelToken? c
         ),
   ];
 
-  final results = await Future.wait(jobs);
-
   final combined = <Release>[];
   final seen = <String>{};
-  for (final group in results) {
+  void merge(List<Release> group) {
     for (final release in group) {
       final url = release.directUrl;
       if (url == null || url.isEmpty) continue;
@@ -253,11 +260,35 @@ Future<List<Release>> gatherReleases(Ref ref, EpisodeRef target, {CancelToken? c
     }
   }
 
+  var pending = jobs.length;
+  final allDone = Completer<void>();
+  for (final job in jobs) {
+    unawaited(
+      job.then((group) {
+        merge(group);
+        pending--;
+        if (pending == 0 && !allDone.isCompleted) allDone.complete();
+      }),
+    );
+  }
+
+  await Future.any([allDone.future, Future<void>.delayed(_raceWindow)]);
+  if (combined.isEmpty) await allDone.future;
   if (combined.isEmpty) throw const Unavailable();
 
-  final sorted = sortReleases(combined);
-  _releasesCache.put(cacheKey, sorted);
-  return sorted;
+  final partial = sortReleases(List.of(combined));
+  if (pending > 0) {
+    unawaited(
+      allDone.future.then((_) {
+        final sorted = sortReleases(combined);
+        _releasesCache.put(cacheKey, sorted);
+        onMore?.call(sorted);
+      }),
+    );
+  } else {
+    _releasesCache.put(cacheKey, partial);
+  }
+  return partial;
 }
 
 final releasesProvider = FutureProvider.autoDispose.family<List<Release>, EpisodeRef>((

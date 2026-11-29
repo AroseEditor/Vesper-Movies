@@ -1,17 +1,19 @@
+import 'dart:io';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../../design/colors.dart';
 import '../../../design/icons.dart';
-import '../../../design/motion.dart';
 import '../../../design/typography.dart';
 import '../../../design/widgets/focusable_item.dart';
-import '../../../design/widgets/glass_surface.dart';
+import '../../../models/media.dart';
 import '../../../models/release.dart';
 import '../../../player/player_controller.dart';
 import '../../../player/player_intents.dart';
+import '../../../player/player_prefs.dart';
 import '../../../player/subtitle_style.dart';
 import '../../../shell/input_mode.dart';
 import '../../details/playback_session.dart';
@@ -62,12 +64,15 @@ class TrackPanel extends ConsumerWidget {
   final VoidCallback onClose;
   final ValueChanged<PlayerPanel> onPanelChanged;
 
-  static const tabs = [
-    (PlayerPanel.audio, 'Audio', VesperIcons.audioTrack),
-    (PlayerPanel.subtitles, 'Subtitles', VesperIcons.subtitles),
-    (PlayerPanel.quality, 'Quality', VesperIcons.quality),
-    (PlayerPanel.speed, 'Speed', VesperIcons.speed),
-  ];
+  static String _title(PlayerPanel panel) => switch (panel) {
+    PlayerPanel.settings => 'Settings',
+    PlayerPanel.subtitles => 'Subtitles',
+    PlayerPanel.audio => 'Audio',
+    PlayerPanel.quality => 'Quality',
+    PlayerPanel.speed => 'Speed',
+    PlayerPanel.episodes => 'Episodes',
+    PlayerPanel.none => '',
+  };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -84,12 +89,13 @@ class TrackPanel extends ConsumerWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {},
-          child: GlassSurface(
-            overVideo: true,
-            settings: VesperGlass.panel,
-            shape: LiquidVerticalRoundedRectangle(
-              topRadius: mode.isTouch ? 18 : 0,
-              bottomRadius: 0,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: VesperColors.canvasDeep.withValues(alpha: 0.97),
+              borderRadius: mode.isTouch
+                  ? const BorderRadius.vertical(top: Radius.circular(18))
+                  : null,
+              border: const Border(left: BorderSide(color: VesperColors.divider)),
             ),
             child: SafeArea(
               child: FocusTraversalGroup(
@@ -97,9 +103,10 @@ class TrackPanel extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _PanelHeader(onClose: onClose),
-                    _PanelTabs(active: panel, onChanged: onPanelChanged),
-                    Flexible(child: _PanelBody(panel: panel)),
+                    _PanelHeader(title: _title(panel), onClose: onClose),
+                    Flexible(
+                      child: _PanelBody(panel: panel, onPanelChanged: onPanelChanged),
+                    ),
                   ],
                 ),
               ),
@@ -112,8 +119,9 @@ class TrackPanel extends ConsumerWidget {
 }
 
 class _PanelHeader extends StatelessWidget {
-  const _PanelHeader({required this.onClose});
+  const _PanelHeader({required this.title, required this.onClose});
 
+  final String title;
   final VoidCallback onClose;
 
   @override
@@ -122,7 +130,7 @@ class _PanelHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(18, 16, 10, 8),
       child: Row(
         children: [
-          const Expanded(child: Text('Playback', style: VesperType.sectionTitle)),
+          Expanded(child: Text(title, style: VesperType.sectionTitle)),
           FocusableItem(
             onActivate: onClose,
             borderRadius: 18,
@@ -139,66 +147,11 @@ class _PanelHeader extends StatelessWidget {
   }
 }
 
-class _PanelTabs extends StatelessWidget {
-  const _PanelTabs({required this.active, required this.onChanged});
-
-  final PlayerPanel active;
-  final ValueChanged<PlayerPanel> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 46,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        itemCount: TrackPanel.tabs.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final (panel, label, icon) = TrackPanel.tabs[index];
-          final selected = panel == active;
-
-          return FocusableItem(
-            onActivate: () => onChanged(panel),
-            borderRadius: 16,
-            scaleOnFocus: false,
-            semanticLabel: label,
-            child: AnimatedContainer(
-              duration: VesperMotion.fast,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              decoration: BoxDecoration(
-                color: selected ? VesperColors.accent : VesperColors.surface,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    icon,
-                    size: 17,
-                    color: selected ? VesperColors.canvas : VesperColors.textSecondary,
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    label,
-                    style: VesperType.label.copyWith(
-                      color: selected ? VesperColors.canvas : VesperColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
 class _PanelBody extends ConsumerWidget {
-  const _PanelBody({required this.panel});
+  const _PanelBody({required this.panel, required this.onPanelChanged});
 
   final PlayerPanel panel;
+  final ValueChanged<PlayerPanel> onPanelChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -208,6 +161,8 @@ class _PanelBody extends ConsumerWidget {
     final current = ref.watch(playerTrackProvider).value ?? player.state.track;
 
     return switch (panel) {
+      PlayerPanel.settings => _SettingsList(onPanelChanged: onPanelChanged),
+      PlayerPanel.episodes => const _EpisodesList(),
       PlayerPanel.audio => _TrackList(
         items: [
           for (final track in tracks.audio)
@@ -579,6 +534,372 @@ class _SubtitleRow extends StatelessWidget {
               ),
             ),
             if (selected) const Icon(VesperIcons.check, size: 19, color: VesperColors.accent),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+T _cycle<T>(List<T> values, T current, int delta) {
+  final next = (values.indexOf(current) + delta + values.length) % values.length;
+  return values[next];
+}
+
+const _sleepOptions = [null, 15, 30, 45, 60, 90];
+
+Duration? _cycleSleep(Duration? current, int delta) {
+  final minutes = current?.inMinutes;
+  final index = _sleepOptions.indexOf(minutes);
+  final next = ((index < 0 ? 0 : index) + delta + _sleepOptions.length) % _sleepOptions.length;
+  final value = _sleepOptions[next];
+  return value == null ? null : Duration(minutes: value);
+}
+
+class _SettingsList extends ConsumerWidget {
+  const _SettingsList({required this.onPanelChanged});
+
+  final ValueChanged<PlayerPanel> onPanelChanged;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final controller = ref.read(playerControllerProvider.notifier);
+    final session = ref.watch(playbackSessionProvider);
+    final rate = ref.watch(playerRateProvider).value ?? controller.engine.state.rate;
+    final sleepFor = ref.watch(playerControllerProvider.select((s) => s.sleepFor));
+    final skipLength = ref.watch(skipLengthProvider);
+    final autoplay = ref.watch(autoplayNextEpisodeProvider);
+    final videoFit = ref.watch(videoFitProvider);
+    final volumeBoost = ref.watch(volumeBoostProvider);
+    final desktop = !Platform.isAndroid;
+
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 20),
+      children: [
+        _SettingsRow(
+          icon: VesperIcons.quality,
+          label: 'Quality',
+          value: session?.current?.quality ?? 'Auto',
+          onTap: () => onPanelChanged(PlayerPanel.quality),
+        ),
+        _SettingsRow(
+          icon: VesperIcons.speed,
+          label: 'Speed',
+          value: (rate - 1.0).abs() < 0.01 ? 'Normal' : '${rate}x',
+          onTap: () => onPanelChanged(PlayerPanel.speed),
+        ),
+        _SettingsRow(
+          icon: VesperIcons.skipLength,
+          label: 'Skip length',
+          value: skipLength.label,
+          trailing: _CycleStepper(
+            value: skipLength.label,
+            onPrevious: () => ref
+                .read(skipLengthProvider.notifier)
+                .set(_cycle(SkipLength.values, skipLength, -1)),
+            onNext: () =>
+                ref.read(skipLengthProvider.notifier).set(_cycle(SkipLength.values, skipLength, 1)),
+          ),
+        ),
+        _SettingsRow(
+          icon: VesperIcons.sleepTimer,
+          label: 'Sleep timer',
+          value: sleepFor == null ? 'Off' : '${sleepFor.inMinutes} min',
+          trailing: _CycleStepper(
+            value: sleepFor == null ? 'Off' : '${sleepFor.inMinutes} min',
+            onPrevious: () => controller.setSleepTimer(_cycleSleep(sleepFor, -1)),
+            onNext: () => controller.setSleepTimer(_cycleSleep(sleepFor, 1)),
+          ),
+        ),
+        _SettingsRow(
+          icon: VesperIcons.autoplay,
+          label: 'Autoplay next episode',
+          value: autoplay ? 'On' : 'Off',
+          trailing: Switch(
+            value: autoplay,
+            activeThumbColor: VesperColors.accent,
+            onChanged: (_) => ref.read(autoplayNextEpisodeProvider.notifier).toggle(),
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Divider(height: 1, color: VesperColors.divider),
+        ),
+        _SettingsRow(
+          icon: VesperIcons.subtitles,
+          label: 'Subtitle appearance',
+          value: '',
+          onTap: () => onPanelChanged(PlayerPanel.subtitles),
+        ),
+        _SettingsRow(
+          icon: VesperIcons.sound,
+          label: 'Sound',
+          value: '',
+          onTap: () => onPanelChanged(PlayerPanel.audio),
+        ),
+        if (desktop) ...[
+          _SettingsRow(
+            icon: VesperIcons.videoFit,
+            label: 'Video fit',
+            value: videoFit.label,
+            trailing: _CycleStepper(
+              value: videoFit.label,
+              onPrevious: () =>
+                  ref.read(videoFitProvider.notifier).set(_cycle(VideoFit.values, videoFit, -1)),
+              onNext: () =>
+                  ref.read(videoFitProvider.notifier).set(_cycle(VideoFit.values, videoFit, 1)),
+            ),
+          ),
+          _SettingsRow(
+            icon: VesperIcons.volumeBoost,
+            label: 'Volume boost',
+            value: volumeBoost ? 'On' : 'Off',
+            trailing: Switch(
+              value: volumeBoost,
+              activeThumbColor: VesperColors.accent,
+              onChanged: (_) => ref.read(volumeBoostProvider.notifier).toggle(),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _SettingsRow extends StatelessWidget {
+  const _SettingsRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.onTap,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: VesperColors.textSecondary),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              label,
+              style: VesperType.bodyStrong,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (trailing != null)
+            trailing!
+          else ...[
+            if (value.isNotEmpty)
+              Text(value, style: VesperType.body.copyWith(color: VesperColors.textTertiary)),
+            if (onTap != null) ...[
+              const SizedBox(width: 2),
+              const Icon(VesperIcons.chevronRight, size: 18, color: VesperColors.textTertiary),
+            ],
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return content;
+    return FocusableItem(
+      onActivate: onTap,
+      borderRadius: 10,
+      scaleOnFocus: false,
+      semanticLabel: label,
+      child: content,
+    );
+  }
+}
+
+class _CycleStepper extends StatelessWidget {
+  const _CycleStepper({required this.value, required this.onPrevious, required this.onNext});
+
+  final String value;
+  final VoidCallback onPrevious;
+  final VoidCallback onNext;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _Stepper(icon: VesperIcons.chevronLeft, onTap: onPrevious, label: 'Previous'),
+        SizedBox(
+          width: 60,
+          child: Text(
+            value,
+            textAlign: TextAlign.center,
+            style: VesperType.body.copyWith(color: VesperColors.textTertiary),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        _Stepper(icon: VesperIcons.chevronRight, onTap: onNext, label: 'Next'),
+      ],
+    );
+  }
+}
+
+class _EpisodesList extends ConsumerStatefulWidget {
+  const _EpisodesList();
+
+  @override
+  ConsumerState<_EpisodesList> createState() => _EpisodesListState();
+}
+
+class _EpisodesListState extends ConsumerState<_EpisodesList> {
+  int? _season;
+
+  @override
+  Widget build(BuildContext context) {
+    final session = ref.watch(playbackSessionProvider);
+    if (session == null || session.seasons.isEmpty) return const SizedBox.shrink();
+
+    final seasonNo = _season ?? session.season;
+    final season = session.seasons.firstWhere(
+      (s) => s.number == seasonNo,
+      orElse: () => session.seasons.first,
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (session.seasons.length > 1)
+          SizedBox(
+            height: 38,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              itemCount: session.seasons.length,
+              separatorBuilder: (context, index) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final entry = session.seasons[index];
+                final selected = entry.number == season.number;
+                return FocusableItem(
+                  onActivate: () => setState(() => _season = entry.number),
+                  borderRadius: 14,
+                  scaleOnFocus: false,
+                  semanticLabel: 'Season ${entry.number}',
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: selected ? VesperColors.accent : VesperColors.surface,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      'Season ${entry.number}',
+                      style: VesperType.label.copyWith(
+                        color: selected ? VesperColors.canvas : VesperColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        const SizedBox(height: 4),
+        Flexible(
+          child: ListView.builder(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
+            itemCount: season.episodes.length,
+            itemBuilder: (context, index) {
+              final episode = season.episodes[index];
+              final playing = season.number == session.season && episode.number == session.episode;
+              return _EpisodeRow(
+                episode: episode,
+                playing: playing,
+                onSelect: () => ref
+                    .read(playbackSessionProvider.notifier)
+                    .playEpisode(season.number, episode.number),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EpisodeRow extends StatelessWidget {
+  const _EpisodeRow({required this.episode, required this.playing, required this.onSelect});
+
+  final Episode episode;
+  final bool playing;
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusableItem(
+      onActivate: onSelect,
+      borderRadius: 12,
+      scaleOnFocus: false,
+      semanticLabel: episode.title ?? 'Episode ${episode.number}',
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: playing ? VesperColors.surfaceHover : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 108,
+                height: 64,
+                child: episode.stillUrl == null
+                    ? const ColoredBox(color: VesperColors.surface)
+                    : CachedNetworkImage(
+                        imageUrl: episode.stillUrl!,
+                        fit: BoxFit.cover,
+                        errorWidget: (context, _, error) =>
+                            const ColoredBox(color: VesperColors.surface),
+                      ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${episode.number}  ${episode.title ?? 'Episode ${episode.number}'}',
+                    style: VesperType.bodyStrong.copyWith(
+                      color: playing ? VesperColors.accent : VesperColors.textPrimary,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (episode.runtimeMinutes != null) ...[
+                    const SizedBox(height: 2),
+                    Text('${episode.runtimeMinutes} min', style: VesperType.meta),
+                  ],
+                  if (episode.overview != null && episode.overview!.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      episode.overview!,
+                      style: VesperType.meta,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ],
         ),
       ),

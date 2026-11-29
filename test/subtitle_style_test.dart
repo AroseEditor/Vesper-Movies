@@ -108,17 +108,22 @@ void main() {
       final intents = playerShortcuts.values;
 
       expect(intents.whereType<TogglePlayIntent>().length, greaterThanOrEqualTo(5));
-      expect(intents.whereType<SeekIntent>().length, greaterThanOrEqualTo(8));
+      expect(intents.whereType<SeekShortIntent>().length, greaterThanOrEqualTo(6));
+      expect(intents.whereType<SeekIntent>().length, greaterThanOrEqualTo(2));
       expect(intents.whereType<ExitPlayerIntent>().length, greaterThanOrEqualTo(2));
     });
 
     test('seek both directions by ten and sixty seconds', () {
-      final deltas = playerShortcuts.values.whereType<SeekIntent>().map((e) => e.delta).toSet();
+      final shortDeltas = playerShortcuts.values
+          .whereType<SeekShortIntent>()
+          .map((e) => e.forward)
+          .toSet();
+      final longDeltas = playerShortcuts.values.whereType<SeekIntent>().map((e) => e.delta).toSet();
 
-      expect(deltas, contains(const Duration(seconds: 10)));
-      expect(deltas, contains(const Duration(seconds: -10)));
-      expect(deltas, contains(const Duration(seconds: 60)));
-      expect(deltas, contains(const Duration(seconds: -60)));
+      expect(shortDeltas, contains(true));
+      expect(shortDeltas, contains(false));
+      expect(longDeltas, contains(const Duration(seconds: 60)));
+      expect(longDeltas, contains(const Duration(seconds: -60)));
     });
   });
 }

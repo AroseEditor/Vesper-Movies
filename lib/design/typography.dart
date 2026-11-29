@@ -4,9 +4,10 @@ import 'colors.dart';
 
 abstract final class VesperType {
   static const _family = 'Inter';
+  static const _display = 'Mona Sans';
 
   static const display = TextStyle(
-    fontFamily: _family,
+    fontFamily: _display,
     fontSize: 52,
     height: 1.05,
     fontWeight: FontWeight.w800,
@@ -15,7 +16,7 @@ abstract final class VesperType {
   );
 
   static const heroTitle = TextStyle(
-    fontFamily: _family,
+    fontFamily: _display,
     fontSize: 40,
     height: 1.1,
     fontWeight: FontWeight.w800,
@@ -24,7 +25,7 @@ abstract final class VesperType {
   );
 
   static const sectionTitle = TextStyle(
-    fontFamily: _family,
+    fontFamily: _display,
     fontSize: 20,
     height: 1.2,
     fontWeight: FontWeight.w700,

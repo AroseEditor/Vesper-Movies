@@ -10,6 +10,7 @@ import '../../../design/widgets/choice_dialog.dart';
 import '../../../design/widgets/focusable_item.dart';
 import '../../../models/release.dart';
 import '../../../player/player_controller.dart';
+import '../../../player/player_prefs.dart';
 import '../../details/playback_session.dart';
 
 const _nextLead = Duration(seconds: 20);
@@ -56,18 +57,35 @@ class CloudSourceButton extends ConsumerWidget {
 
     return FocusableItem(
       onActivate: () => unawaited(showSourceDialog(context, ref)),
-      borderRadius: 22,
+      borderRadius: 18,
       scaleOnFocus: false,
       semanticLabel: 'Change source',
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: session.switching
-            ? const SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2.4, color: VesperColors.accent),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+        decoration: BoxDecoration(
+          color: VesperColors.surfaceHover,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (session.switching)
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2.2, color: VesperColors.accent),
               )
-            : const Icon(VesperIcons.cloud, size: 26),
+            else
+              const Icon(VesperIcons.source, size: 18, color: VesperColors.textHover),
+            const SizedBox(width: 7),
+            Text(
+              session.current?.kind.label ?? 'Source',
+              style: VesperType.label.copyWith(color: VesperColors.textHover),
+            ),
+            const SizedBox(width: 4),
+            const Icon(VesperIcons.expand, size: 16, color: VesperColors.textTertiary),
+          ],
+        ),
       ),
     );
   }
@@ -144,7 +162,10 @@ class _PlaybackOverlaysState extends ConsumerState<PlaybackOverlays> {
         remaining <= lead &&
         !_dismissed.contains(nextKey);
 
-    if (showNext && remaining <= const Duration(milliseconds: 800) && !_advancing) {
+    if (showNext &&
+        remaining <= const Duration(milliseconds: 800) &&
+        !_advancing &&
+        ref.read(autoplayNextEpisodeProvider)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_advance(session, duration)));
     }
 

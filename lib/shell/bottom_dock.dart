@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../design/colors.dart';
 import '../design/motion.dart';
 import '../design/typography.dart';
-import '../design/widgets/glass_surface.dart';
 import 'destinations.dart';
 
 class BottomDock extends StatelessWidget {
@@ -22,9 +20,12 @@ class BottomDock extends StatelessWidget {
 
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, 10 + bottomInset * 0.4),
-      child: GlassSurface(
-        raised: true,
-        shape: const LiquidRoundedSuperellipse(borderRadius: 22),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: VesperColors.surface.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: VesperColors.divider),
+        ),
         child: SizedBox(
           height: _dockHeight,
           child: Padding(
@@ -41,13 +42,11 @@ class BottomDock extends StatelessWidget {
                       top: 6,
                       width: itemWidth - 8,
                       height: constraints.maxHeight - 12,
-                      child: GlassSurface(
-                        settings: VesperGlass.pill,
-                        shape: LiquidRoundedSuperellipse(
-                          borderRadius: (constraints.maxHeight - 12) / 2,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: VesperColors.surfaceHover,
+                          borderRadius: BorderRadius.circular((constraints.maxHeight - 12) / 2),
                         ),
-                        showRim: false,
-                        child: const SizedBox.expand(),
                       ),
                     ),
                     Row(

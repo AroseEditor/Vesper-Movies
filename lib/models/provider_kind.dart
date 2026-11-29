@@ -19,6 +19,7 @@ enum ProviderKind {
   anizone('anizone', 'AniZone'),
   nfmirror('nfmirror', 'NF Mirror'),
   streamingcommunity('streamingcommunity', 'StreamingCommunity'),
+  fliCx('flicx', 'Flicx'),
   addons('addons', 'Addons'),
   m3u('m3u', 'Live TV'),
   youtube('youtube', 'YouTube'),

@@ -19,7 +19,7 @@ void main() {
     for (final shelf in feed.shelves) {
       debugPrint('PROBE   ${shelf.title}: ${shelf.items.length}');
     }
-    debugPrint('PROBE spotlight=${feed.spotlight?.title}');
+    debugPrint('PROBE spotlights=${feed.spotlights.map((item) => item.title).join(', ')}');
 
     expect(feed.shelves, isNotEmpty);
   }, timeout: const Timeout(Duration(seconds: 120)));

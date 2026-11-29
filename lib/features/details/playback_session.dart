@@ -24,6 +24,7 @@ import 'details_controller.dart';
 const _maxAttempts = 8;
 const _placeholderLimit = Duration(minutes: 12);
 const _playableTimeout = Duration(seconds: 35);
+const _loadTimeout = Duration(seconds: 25);
 
 class PlaybackSession {
   const PlaybackSession({
@@ -124,8 +125,11 @@ int _heavyRank(Release release) {
   return (release.sizeBytes ?? 0) > _heavyBytes ? 1 : 0;
 }
 
-int _sourceRank(Release release) =>
-    release.kind == ProviderKind.downloadhub || release.kind == ProviderKind.nfmirror ? 1 : 0;
+int _sourceRank(Release release) {
+  if (release.kind == ProviderKind.fliCx) return -1;
+  if (release.kind == ProviderKind.downloadhub || release.kind == ProviderKind.nfmirror) return 1;
+  return 0;
+}
 
 int _hardwareRank(Release release) {
   final codec = (release.codec ?? '').toLowerCase();
@@ -149,8 +153,8 @@ List<Release> rankForDevice(
   List<int> rank(Release release) => [
     if (cap > 0) _capRank(release, cap),
     release.isCam ? 1 : 0,
-    -(health[release.kind.id] ?? 0),
     _sourceRank(release),
+    -(health[release.kind.id] ?? 0),
     if (preferHindi) hasHindi(release.language) ? 0 : 1,
     _heavyRank(release),
     if (phone) _hardwareRank(release),
@@ -205,21 +209,26 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
   }
 
   Future<bool> playNext() async {
+    final next = state?.nextEpisode;
+    if (next == null) return false;
+    await playEpisode(next.season, next.number);
+    return true;
+  }
+
+  Future<void> playEpisode(int season, int episode) async {
     final session = state;
-    final next = session?.nextEpisode;
-    if (session == null || next == null) return false;
+    if (session == null) return;
 
     final generation = ++_generation;
     state = session.copyWith(
-      season: next.season,
-      episode: next.number,
+      season: season,
+      episode: episode,
       releases: const [],
       clearCurrent: true,
     );
 
     _player.beginOpening();
     await _openEpisode(generation, startAt: _resumePoint());
-    return true;
   }
 
   Future<void> switchTo(Release release) async {
@@ -384,11 +393,30 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
     final session = state;
     if (session == null) return;
 
+    List<Release> rank(List<Release> input) => rankForDevice(
+      input,
+      cap: ref.read(qualityCapProvider).maxHeight,
+      phone: Platform.isAndroid,
+      preferHindi: ref.read(preferHindiProvider),
+      health: ref.read(sourceHealthProvider),
+    );
+
     List<Release> releases;
     try {
       releases = await gatherReleases(
         ref,
         EpisodeRef(session.matches, session.item, season: session.season, episode: session.episode),
+        onMore: (more) {
+          if (generation != _generation) return;
+          final fuller = rank(more);
+          state = state?.copyWith(
+            releases: [
+              ?preferred,
+              for (final release in fuller)
+                if (release != preferred) release,
+            ],
+          );
+        },
       );
     } on Object catch (error) {
       debugPrint('gathering streams failed: $error');
@@ -397,13 +425,7 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
     debugPrint('streams found: ${releases.length}');
     if (generation != _generation) return;
 
-    final ranked = rankForDevice(
-      releases,
-      cap: ref.read(qualityCapProvider).maxHeight,
-      phone: Platform.isAndroid,
-      preferHindi: ref.read(preferHindiProvider),
-      health: ref.read(sourceHealthProvider),
-    );
+    final ranked = rank(releases);
     final ordered = [
       ?preferred,
       for (final release in ranked)
@@ -516,17 +538,19 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
       if (generation != _generation) return false;
 
       final extra = await _extraSubtitles(session, target.source);
-      await _player.load(
-        PlaybackTarget(
-          source: extra.isEmpty ? target.source : _withSubtitles(target.source, extra),
-          title: target.title,
-          subtitle: target.subtitle,
-          startAt: startAt,
-          season: target.season,
-          episode: target.episode,
-          mediaId: target.mediaId,
-        ),
-      );
+      await _player
+          .load(
+            PlaybackTarget(
+              source: extra.isEmpty ? target.source : _withSubtitles(target.source, extra),
+              title: target.title,
+              subtitle: target.subtitle,
+              startAt: startAt,
+              season: target.season,
+              episode: target.episode,
+              mediaId: target.mediaId,
+            ),
+          )
+          .timeout(_loadTimeout);
       if (generation != _generation) {
         if (state == null) await _player.stop();
         return false;
@@ -559,6 +583,12 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
       ref.read(sourceHealthProvider.notifier).record(release.kind, ok: true);
       _lastFailureReason = null;
       return true;
+    } on TimeoutException catch (error) {
+      debugPrint('stream attempt ${release.kind.id} timed out opening the player: $error');
+      _player.hardResetEngine();
+      ref.read(sourceHealthProvider.notifier).record(release.kind, ok: false);
+      _lastFailureReason = '${release.kind.label}: timed out opening the player';
+      return false;
     } on SourceError catch (error) {
       debugPrint('stream attempt ${release.kind.id} source error: $error');
       ref.read(sourceHealthProvider.notifier).record(release.kind, ok: false);

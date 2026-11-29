@@ -356,7 +356,7 @@ class _SearchResults extends ConsumerWidget {
               sliver: SliverGrid.builder(
                 gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: mode.posterWidth + 24,
-                  childAspectRatio: 2 / 3,
+                  childAspectRatio: 2 / 3.55,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 12,
                 ),
@@ -389,7 +389,7 @@ class _ResultsSkeleton extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(mode.gutter, 4, mode.gutter, 32),
       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: mode.posterWidth + 24,
-        childAspectRatio: 2 / 3,
+        childAspectRatio: 2 / 3.55,
         mainAxisSpacing: 16,
         crossAxisSpacing: 12,
       ),

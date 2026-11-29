@@ -9,7 +9,7 @@ import '../design/colors.dart';
 import 'bottom_dock.dart';
 import 'destinations.dart';
 import 'input_mode.dart';
-import 'side_rail.dart';
+import 'top_nav_bar.dart';
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.navigationShell});
@@ -47,18 +47,18 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   KeyEventResult _bodyKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowLeft) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowUp) {
       return KeyEventResult.ignored;
     }
     final focused = FocusManager.instance.primaryFocus;
-    if (focused == null || !focused.focusInDirection(TraversalDirection.left)) {
+    if (focused == null || !focused.focusInDirection(TraversalDirection.up)) {
       _focusRail();
     }
     return KeyEventResult.handled;
   }
 
   KeyEventResult _railKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowRight) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowDown) {
       return KeyEventResult.ignored;
     }
     _bodyScope.requestFocus();
@@ -132,9 +132,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               children: [
                 Positioned.fill(
                   child: Padding(
-                    padding: EdgeInsets.only(
-                      left: mode.usesRail ? SideRail.collapsedWidthFor(mode) : 0,
-                    ),
+                    padding: EdgeInsets.only(top: mode.usesRail ? TopNavBar.heightFor(mode) : 0),
                     child: FocusScope(
                       node: _bodyScope,
                       child: Focus(
@@ -149,13 +147,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                 if (mode.usesRail)
                   Positioned(
                     left: 0,
+                    right: 0,
                     top: 0,
-                    bottom: 0,
                     child: Focus(
                       canRequestFocus: false,
                       skipTraversal: true,
                       onKeyEvent: _railKey,
-                      child: SideRail(
+                      child: TopNavBar(
                         currentIndex: widget.navigationShell.currentIndex,
                         onSelect: _select,
                         mode: mode,

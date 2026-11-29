@@ -9,7 +9,7 @@ import 'package:vesper_movies/models/provider_kind.dart';
 import 'package:vesper_movies/shell/bottom_dock.dart';
 import 'package:vesper_movies/shell/destinations.dart';
 import 'package:vesper_movies/shell/input_mode.dart';
-import 'package:vesper_movies/shell/side_rail.dart';
+import 'package:vesper_movies/shell/top_nav_bar.dart';
 
 CatalogItem _item(String title) => CatalogItem(
   id: MediaId(ProviderKind.moviebox, title),
@@ -48,29 +48,25 @@ void main() {
     expect(selected, AppDestination.values.indexOf(AppDestination.search));
   });
 
-  testWidgets('side rail starts collapsed and hides its labels', (tester) async {
+  testWidgets('top nav bar renders every destination and reports taps', (tester) async {
+    var selected = -1;
+
     await tester.pumpWidget(
       _host(
-        SideRail(currentIndex: 0, onSelect: (_) {}, mode: InputMode.tv),
-        mode: InputMode.tv,
+        TopNavBar(currentIndex: 0, onSelect: (index) => selected = index, mode: InputMode.desktop),
+        mode: InputMode.desktop,
       ),
     );
     await tester.pumpAndSettle();
 
-    final rail = tester.widget<AnimatedContainer>(
-      find.descendant(of: find.byType(SideRail), matching: find.byType(AnimatedContainer)).first,
-    );
-    expect(rail.constraints?.maxWidth, 84.0);
+    for (final destination in AppDestination.values) {
+      expect(find.text(destination.label), findsOneWidget);
+    }
 
-    final label = tester.widget<AnimatedOpacity>(
-      find
-          .ancestor(
-            of: find.text(AppDestination.home.label),
-            matching: find.byType(AnimatedOpacity),
-          )
-          .first,
-    );
-    expect(label.opacity, 0.0);
+    await tester.tap(find.text(AppDestination.search.label));
+    await tester.pump();
+
+    expect(selected, AppDestination.values.indexOf(AppDestination.search));
   });
 
   testWidgets('media row lays out one card per item', (tester) async {

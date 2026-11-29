@@ -18,6 +18,23 @@ final _urlPattern = RegExp(r'[a-z][a-z0-9+.-]*://[^\s"<>]+', caseSensitive: fals
 
 String redactLog(String text) => text.replaceAllMapped(_urlPattern, (m) => redactUrl(m[0]!));
 
+Future<String?> _subFontsDir() async {
+  try {
+    final dir = await getApplicationSupportDirectory();
+    final fontsDir = Directory(p.join(dir.path, 'subtitle-fonts'));
+    final file = File(p.join(fontsDir.path, 'Inter.ttf'));
+    if (!file.existsSync()) {
+      fontsDir.createSync(recursive: true);
+      final bytes = await rootBundle.load('assets/fonts/Inter-Variable.ttf');
+      await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
+    }
+    return fontsDir.path;
+  } on Object catch (error) {
+    debugPrint('subtitle font dir unavailable: $error');
+    return null;
+  }
+}
+
 class EngineChapter {
   const EngineChapter({required this.title, required this.start});
 
@@ -88,7 +105,7 @@ abstract class PlaybackEngine {
   Future<(Duration, bool)> bufferedAhead();
   Future<List<EngineChapter>> chapters();
 
-  Widget buildVideo();
+  Widget buildVideo({BoxFit fit = BoxFit.contain});
 
   Future<void> stop();
   Future<void> dispose();
@@ -224,9 +241,8 @@ class MpvEngine implements PlaybackEngine {
       'cache-pause-initial': 'yes',
       'cache-pause-wait': '12',
       'demuxer-hysteresis-secs': '60',
-      'network-timeout': '30',
-      'stream-lavf-o':
-          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=15',
+      'network-timeout': '12',
+      'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,timeout=12000000',
       'keep-open': 'yes',
       'hr-seek': 'yes',
       'force-seekable': 'yes',
@@ -246,6 +262,13 @@ class MpvEngine implements PlaybackEngine {
       } on Object catch (_) {
         continue;
       }
+    }
+
+    final fontsDir = await _subFontsDir();
+    if (fontsDir != null) {
+      try {
+        await native.setProperty('sub-fonts-dir', fontsDir);
+      } on Object catch (_) {}
     }
 
     final tunnel = StreamTunnel.running;
@@ -332,10 +355,10 @@ class MpvEngine implements PlaybackEngine {
   }
 
   @override
-  Widget buildVideo() => Video(
+  Widget buildVideo({BoxFit fit = BoxFit.contain}) => Video(
     controller: _video,
     controls: NoVideoControls,
-    fit: BoxFit.contain,
+    fit: fit,
     subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
   );
 
@@ -668,16 +691,26 @@ class ExoEngine implements PlaybackEngine {
   Future<List<EngineChapter>> chapters() async => const [];
 
   @override
-  Widget buildVideo() {
+  Widget buildVideo({BoxFit fit = BoxFit.contain}) {
     return ValueListenableBuilder<Size?>(
       valueListenable: _videoSize,
       builder: (context, size, _) {
         final id = _id;
         if (id == null) return const SizedBox.expand();
-        final ratio = size == null || size.height <= 0 ? 16 / 9 : size.width / size.height;
-        return Center(
-          child: AspectRatio(
-            aspectRatio: ratio,
+        final natural = size == null || size.height <= 0 ? const Size(16, 9) : size;
+        if (fit == BoxFit.contain) {
+          return Center(
+            child: AspectRatio(
+              aspectRatio: natural.width / natural.height,
+              child: Texture(textureId: id, filterQuality: FilterQuality.medium),
+            ),
+          );
+        }
+        return FittedBox(
+          fit: fit,
+          child: SizedBox(
+            width: natural.width,
+            height: natural.height,
             child: Texture(textureId: id, filterQuality: FilterQuality.medium),
           ),
         );

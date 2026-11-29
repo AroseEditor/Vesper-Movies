@@ -11,6 +11,12 @@ class SeekIntent extends Intent {
   final Duration delta;
 }
 
+class SeekShortIntent extends Intent {
+  const SeekShortIntent({required this.forward});
+
+  final bool forward;
+}
+
 class VolumeIntent extends Intent {
   const VolumeIntent(this.delta);
 
@@ -55,11 +61,9 @@ class ExitPlayerIntent extends Intent {
   const ExitPlayerIntent();
 }
 
-enum PlayerPanel { none, subtitles, audio, quality, speed }
+enum PlayerPanel { none, subtitles, audio, quality, speed, settings, episodes }
 
-const Duration shortSeek = Duration(seconds: 10);
 const Duration longSeek = Duration(seconds: 60);
-const Duration shortRewind = Duration(seconds: -10);
 const Duration longRewind = Duration(seconds: -60);
 
 final Map<ShortcutActivator, Intent> playerShortcuts = {
@@ -71,12 +75,12 @@ final Map<ShortcutActivator, Intent> playerShortcuts = {
   const SingleActivator(LogicalKeyboardKey.mediaPlay): const TogglePlayIntent(),
   const SingleActivator(LogicalKeyboardKey.mediaPause): const TogglePlayIntent(),
 
-  const SingleActivator(LogicalKeyboardKey.arrowLeft): const SeekIntent(shortRewind),
-  const SingleActivator(LogicalKeyboardKey.keyJ): const SeekIntent(shortRewind),
-  const SingleActivator(LogicalKeyboardKey.mediaRewind): const SeekIntent(shortRewind),
-  const SingleActivator(LogicalKeyboardKey.arrowRight): const SeekIntent(shortSeek),
-  const SingleActivator(LogicalKeyboardKey.keyL): const SeekIntent(shortSeek),
-  const SingleActivator(LogicalKeyboardKey.mediaFastForward): const SeekIntent(shortSeek),
+  const SingleActivator(LogicalKeyboardKey.arrowLeft): const SeekShortIntent(forward: false),
+  const SingleActivator(LogicalKeyboardKey.keyJ): const SeekShortIntent(forward: false),
+  const SingleActivator(LogicalKeyboardKey.mediaRewind): const SeekShortIntent(forward: false),
+  const SingleActivator(LogicalKeyboardKey.arrowRight): const SeekShortIntent(forward: true),
+  const SingleActivator(LogicalKeyboardKey.keyL): const SeekShortIntent(forward: true),
+  const SingleActivator(LogicalKeyboardKey.mediaFastForward): const SeekShortIntent(forward: true),
 
   const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true): const SeekIntent(longRewind),
   const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true): const SeekIntent(longSeek),

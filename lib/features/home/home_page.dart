@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/colors.dart';
 import '../../design/icons.dart';
+import '../../design/motion.dart';
 import '../../design/typography.dart';
 import '../../design/widgets/action_menu.dart';
+import '../../design/widgets/focusable_item.dart';
 import '../../design/widgets/hero_billboard.dart';
 import '../../design/widgets/media_row.dart';
 import '../../design/widgets/shimmer.dart';
@@ -48,7 +52,6 @@ class _HomeContent extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final spotlight = feed.spotlight;
     final bottomPad = mode.isTouch ? 108.0 : 40.0;
 
     final resume = ref.watch(continueWatchingProvider);
@@ -61,17 +64,9 @@ class _HomeContent extends ConsumerWidget {
 
     return CustomScrollView(
       slivers: [
-        if (spotlight != null)
+        if (feed.spotlights.isNotEmpty)
           SliverToBoxAdapter(
-            child: HeroBillboard(
-              item: spotlight,
-              mode: mode,
-              description: feed.spotlightOverview,
-              autofocusPlay: mode.isTv,
-              onPlay: () => _open(context, spotlight),
-              onInfo: () => _open(context, spotlight),
-              onToggleList: () => _open(context, spotlight),
-            ),
+            child: _HeroCarousel(feed: feed, mode: mode, onOpen: (item) => _open(context, item)),
           ),
         SliverPadding(
           padding: EdgeInsets.only(top: mode.rowGap, bottom: bottomPad),
@@ -152,6 +147,211 @@ class _HomeContent extends ConsumerWidget {
             ]),
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _HeroCarousel extends StatefulWidget {
+  const _HeroCarousel({required this.feed, required this.mode, required this.onOpen});
+
+  final HomeFeed feed;
+  final InputMode mode;
+  final ValueChanged<CatalogItem> onOpen;
+
+  @override
+  State<_HeroCarousel> createState() => _HeroCarouselState();
+}
+
+class _HeroCarouselState extends State<_HeroCarousel> {
+  static const _interval = Duration(seconds: 7);
+
+  int _index = 0;
+  bool _paused = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _restartTimer();
+  }
+
+  @override
+  void didUpdateWidget(_HeroCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_index >= widget.feed.spotlights.length) _index = 0;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _restartTimer() {
+    _timer?.cancel();
+    if (_paused || widget.feed.spotlights.length <= 1) return;
+    _timer = Timer(_interval, () {
+      if (!mounted) return;
+      setState(() => _index = (_index + 1) % widget.feed.spotlights.length);
+      _restartTimer();
+    });
+  }
+
+  void _goTo(int index) {
+    setState(() => _index = index);
+    _restartTimer();
+  }
+
+  void _step(int delta) {
+    final count = widget.feed.spotlights.length;
+    _goTo((_index + delta + count) % count);
+  }
+
+  void _togglePaused() {
+    setState(() => _paused = !_paused);
+    _restartTimer();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spotlights = widget.feed.spotlights;
+    final index = _index < spotlights.length ? _index : 0;
+    final item = spotlights[index];
+    final key = item.id.toString();
+
+    return Stack(
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 420),
+          child: HeroBillboard(
+            key: ValueKey(key),
+            item: item,
+            mode: widget.mode,
+            description: widget.feed.spotlightOverviews[key],
+            autofocusPlay: widget.mode.isTv,
+            onPlay: () => widget.onOpen(item),
+            onInfo: () => widget.onOpen(item),
+            onToggleList: () => widget.onOpen(item),
+          ),
+        ),
+        if (spotlights.length > 1 && widget.mode.usesPointer) ...[
+          Positioned(
+            left: 10,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: _EdgeArrow(icon: VesperIcons.chevronLeft, onTap: () => _step(-1)),
+            ),
+          ),
+          Positioned(
+            right: 10,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: _EdgeArrow(icon: VesperIcons.chevronRight, onTap: () => _step(1)),
+            ),
+          ),
+        ],
+        if (spotlights.length > 1)
+          Positioned(
+            right: widget.mode.gutter,
+            bottom: widget.mode.isTouch ? 14 : 20,
+            child: _HeroDots(
+              count: spotlights.length,
+              index: index,
+              paused: _paused,
+              onTogglePaused: _togglePaused,
+              onSelect: _goTo,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _EdgeArrow extends StatelessWidget {
+  const _EdgeArrow({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusableItem(
+      onActivate: onTap,
+      borderRadius: 20,
+      scaleOnFocus: false,
+      semanticLabel: 'Browse',
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: VesperColors.scrim,
+          shape: BoxShape.circle,
+          border: Border.all(color: VesperColors.divider),
+        ),
+        child: Icon(icon, size: 22, color: VesperColors.textPrimary),
+      ),
+    );
+  }
+}
+
+class _HeroDots extends StatelessWidget {
+  const _HeroDots({
+    required this.count,
+    required this.index,
+    required this.paused,
+    required this.onTogglePaused,
+    required this.onSelect,
+  });
+
+  final int count;
+  final int index;
+  final bool paused;
+  final VoidCallback onTogglePaused;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FocusableItem(
+          onActivate: onTogglePaused,
+          borderRadius: 14,
+          scaleOnFocus: false,
+          semanticLabel: paused ? 'Resume autoplay' : 'Pause autoplay',
+          child: Container(
+            width: 28,
+            height: 28,
+            decoration: const BoxDecoration(color: VesperColors.scrim, shape: BoxShape.circle),
+            child: Icon(
+              paused ? VesperIcons.play : VesperIcons.pauseCircle,
+              size: 16,
+              color: VesperColors.textPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        for (var i = 0; i < count; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          FocusableItem(
+            onActivate: () => onSelect(i),
+            borderRadius: 4,
+            scaleOnFocus: false,
+            semanticLabel: 'Slide ${i + 1}',
+            child: AnimatedContainer(
+              duration: VesperMotion.fast,
+              width: i == index ? 22 : 7,
+              height: 4,
+              decoration: BoxDecoration(
+                color: i == index ? VesperColors.textPrimary : VesperColors.textTertiary,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

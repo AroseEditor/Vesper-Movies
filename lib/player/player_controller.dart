@@ -8,6 +8,7 @@ import '../core/redact.dart';
 import '../models/release.dart';
 import 'language_prefs.dart';
 import 'playback_engine.dart';
+import 'player_prefs.dart';
 import 'quality_cap.dart';
 import 'subtitle_style.dart';
 
@@ -76,6 +77,7 @@ class PlayerState {
     this.notice,
     this.preload = Preload.idle,
     this.playingOverride,
+    this.sleepFor,
   });
 
   final PlaybackTarget? target;
@@ -87,6 +89,7 @@ class PlayerState {
   final String? notice;
   final Preload preload;
   final bool? playingOverride;
+  final Duration? sleepFor;
 
   PlayerState copyWith({
     PlaybackTarget? target,
@@ -102,6 +105,8 @@ class PlayerState {
     Preload? preload,
     bool? playingOverride,
     bool clearPlayingOverride = false,
+    Duration? sleepFor,
+    bool clearSleepFor = false,
   }) {
     return PlayerState(
       target: target ?? this.target,
@@ -113,6 +118,7 @@ class PlayerState {
       notice: clearNotice ? null : (notice ?? this.notice),
       preload: preload ?? this.preload,
       playingOverride: clearPlayingOverride ? null : (playingOverride ?? this.playingOverride),
+      sleepFor: clearSleepFor ? null : (sleepFor ?? this.sleepFor),
     );
   }
 }
@@ -130,8 +136,16 @@ class PlayerControllerNotifier extends Notifier<PlayerState> {
   bool _manualSubtitlePick = false;
   Duration? _pendingSeek;
   StreamSubscription<bool>? _playingSubscription;
+  Timer? _sleepTimer;
 
   PlaybackEngine get engine => _engine ??= PlaybackEngine.create();
+
+  void hardResetEngine() {
+    final stale = _engine;
+    _engine = null;
+    if (stale == null) return;
+    unawaited(stale.dispose().timeout(const Duration(seconds: 5), onTimeout: () {}));
+  }
 
   @override
   PlayerState build() {
@@ -139,6 +153,7 @@ class PlayerControllerNotifier extends Notifier<PlayerState> {
     ref.onDispose(() {
       _stopPreloadTimers();
       _noticeTimer?.cancel();
+      _sleepTimer?.cancel();
       unawaited(_errorSubscription?.cancel());
       unawaited(_startSubscription?.cancel());
       unawaited(_playingSubscription?.cancel());
@@ -151,10 +166,24 @@ class PlayerControllerNotifier extends Notifier<PlayerState> {
   void beginOpening() {
     _session++;
     _stopPreloadTimers();
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
     _manualAudioPick = false;
     _manualSubtitlePick = false;
     _pendingSeek = null;
     state = PlayerState(subtitleStyle: state.subtitleStyle);
+  }
+
+  void setSleepTimer(Duration? duration) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    state = state.copyWith(sleepFor: duration, clearSleepFor: duration == null);
+    if (duration == null) return;
+    _sleepTimer = Timer(duration, () {
+      unawaited(engine.pause());
+      notify('Sleep timer paused playback');
+      state = state.copyWith(clearSleepFor: true);
+    });
   }
 
   void notify(String message) {
@@ -485,7 +514,10 @@ class PlayerControllerNotifier extends Notifier<PlayerState> {
     if (_pendingSeek == clamped) _pendingSeek = null;
   }
 
-  Future<void> setVolume(double volume) => engine.setVolume(volume.clamp(0, 100));
+  Future<void> setVolume(double volume) {
+    final ceiling = ref.read(volumeBoostProvider) ? 130.0 : 100.0;
+    return engine.setVolume(volume.clamp(0, ceiling));
+  }
 
   Future<void> nudgeVolume(double delta) => setVolume(engine.state.volume + delta);
 
@@ -524,6 +556,8 @@ class PlayerControllerNotifier extends Notifier<PlayerState> {
   Future<void> stop() async {
     _session++;
     _stopPreloadTimers();
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
     _pendingSeek = null;
     await engine.stop();
     state = const PlayerState();

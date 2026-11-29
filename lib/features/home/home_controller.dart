@@ -21,23 +21,27 @@ class HomeShelf {
 
 class HomeFeed {
   const HomeFeed({
-    this.spotlight,
+    this.spotlights = const [],
     this.shelves = const [],
-    this.spotlightOverview,
-    this.spotlightPending = false,
+    this.spotlightOverviews = const {},
+    this.spotlightPending = const {},
   });
 
-  final CatalogItem? spotlight;
-  final String? spotlightOverview;
+  final List<CatalogItem> spotlights;
+  final Map<String, String> spotlightOverviews;
+  final Map<String, bool> spotlightPending;
   final List<HomeShelf> shelves;
-  final bool spotlightPending;
 
   bool get isEmpty => shelves.isEmpty;
 
-  HomeFeed copyWith({CatalogItem? spotlight, String? spotlightOverview, bool? spotlightPending}) {
+  HomeFeed copyWith({
+    List<CatalogItem>? spotlights,
+    Map<String, String>? spotlightOverviews,
+    Map<String, bool>? spotlightPending,
+  }) {
     return HomeFeed(
-      spotlight: spotlight ?? this.spotlight,
-      spotlightOverview: spotlightOverview ?? this.spotlightOverview,
+      spotlights: spotlights ?? this.spotlights,
+      spotlightOverviews: spotlightOverviews ?? this.spotlightOverviews,
       shelves: shelves,
       spotlightPending: spotlightPending ?? this.spotlightPending,
     );
@@ -84,17 +88,25 @@ class HomeFeedNotifier extends AsyncNotifier<HomeFeed> {
 
     if (shelves.isEmpty) return HomeFeed.empty;
 
-    final spotlight = _pickSpotlight(shelves);
+    final spotlights = _pickSpotlights(shelves);
     final feed = HomeFeed(
-      spotlight: spotlight,
+      spotlights: spotlights,
       shelves: shelves,
-      spotlightPending: spotlight != null,
+      spotlightPending: {for (final item in spotlights) item.id.toString(): true},
     );
 
-    if (spotlight != null) {
-      unawaited(_fillSpotlight(metadata, spotlight, cancel));
+    if (spotlights.isNotEmpty) {
+      unawaited(_fillSpotlights(metadata, spotlights, cancel));
     }
     return feed;
+  }
+
+  Future<void> _fillSpotlights(
+    MetadataService metadata,
+    List<CatalogItem> spotlights,
+    CancelToken cancel,
+  ) async {
+    await Future.wait([for (final item in spotlights) _fillSpotlight(metadata, item, cancel)]);
   }
 
   Future<void> _fillSpotlight(
@@ -102,6 +114,7 @@ class HomeFeedNotifier extends AsyncNotifier<HomeFeed> {
     CatalogItem spotlight,
     CancelToken cancel,
   ) async {
+    final key = spotlight.id.toString();
     try {
       final enriched = await metadata
           .enrich(spotlight, cancel: cancel)
@@ -125,31 +138,43 @@ class HomeFeedNotifier extends AsyncNotifier<HomeFeed> {
       final current = state.value;
       if (current == null || cancel.isCancelled) return;
 
+      final filled = enriched.copyWith(
+        backdropUrl: described.backdropUrl,
+        logoUrl: described.logoUrl,
+      );
       state = AsyncValue.data(
         current.copyWith(
-          spotlight: enriched.copyWith(
-            backdropUrl: described.backdropUrl,
-            logoUrl: described.logoUrl,
-          ),
-          spotlightOverview: described.description,
-          spotlightPending: false,
+          spotlights: [
+            for (final item in current.spotlights)
+              if (item.id.toString() == key) filled else item,
+          ],
+          spotlightOverviews: {...current.spotlightOverviews, key: described.description ?? ''},
+          spotlightPending: {...current.spotlightPending, key: false},
         ),
       );
     } on Object {
       final current = state.value;
       if (current != null) {
-        state = AsyncValue.data(current.copyWith(spotlightPending: false));
+        state = AsyncValue.data(
+          current.copyWith(spotlightPending: {...current.spotlightPending, key: false}),
+        );
       }
     }
   }
 
-  CatalogItem? _pickSpotlight(List<HomeShelf> shelves) {
+  List<CatalogItem> _pickSpotlights(List<HomeShelf> shelves) {
+    final seen = <String>{};
+    final picks = <CatalogItem>[];
     for (final shelf in shelves) {
       for (final item in shelf.items) {
-        if (item.posterUrl != null) return item;
+        if (item.posterUrl == null) continue;
+        if (!seen.add(item.id.toString())) continue;
+        picks.add(item);
+        if (picks.length >= 5) return picks;
       }
     }
-    return shelves.first.items.isEmpty ? null : shelves.first.items.first;
+    if (picks.isEmpty && shelves.first.items.isNotEmpty) picks.add(shelves.first.items.first);
+    return picks;
   }
 }
 
