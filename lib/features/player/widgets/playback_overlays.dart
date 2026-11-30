@@ -44,7 +44,9 @@ Future<void> showSourceDialog(BuildContext context, WidgetRef ref) async {
         ),
     ],
   );
-  if (chosen != null) unawaited(ref.read(playbackSessionProvider.notifier).switchTo(chosen));
+  if (chosen != null && context.mounted) {
+    unawaited(ref.read(playbackSessionProvider.notifier).switchTo(chosen));
+  }
 }
 
 class CloudSourceButton extends ConsumerWidget {
