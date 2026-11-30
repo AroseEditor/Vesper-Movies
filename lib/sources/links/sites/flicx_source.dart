@@ -49,8 +49,14 @@ class FliCxSource extends LinkSource {
     try {
       data = await web.json(path, referer: '$_base/', cancel: cancel);
     } on Object catch (error) {
-      debugPrint('flicx fetch failed for $path: $error');
-      rethrow;
+      debugPrint('flicx fetch failed for $path: $error, retrying once');
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      try {
+        data = await web.json(path, referer: '$_base/', cancel: cancel);
+      } on Object catch (retryError) {
+        debugPrint('flicx retry failed for $path: $retryError');
+        rethrow;
+      }
     }
     debugPrint('flicx path=$path dataType=${data.runtimeType}');
     if (data is! Map) return const [];
