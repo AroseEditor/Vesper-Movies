@@ -96,7 +96,10 @@ class RogMoviesSource extends LinkSource {
   }
 
   Future<List<Release>> _episode(Document document, LinkQuery query, CancelToken? cancel) async {
-    final seasonTag = RegExp('Season\\s*0*${query.season}\\b', caseSensitive: false);
+    final seasonTag = RegExp(
+      'Season\\s*0*${query.season}\\b|S${episodeSlug(query.season)}\\b',
+      caseSensitive: false,
+    );
     final jobs = <Future<List<Release>>>[];
     for (final heading in document.querySelectorAll('h3, h4, h5')) {
       final label = cleanText(heading.text);
