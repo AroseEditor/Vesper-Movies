@@ -14,6 +14,7 @@ const _prefsKey = 'sources.domains';
 const Map<String, String> _defaults = {
   'hdhub4u': 'https://new17.hdhub4u.cl',
   'vegamovies': 'https://vegamovies.latino',
+  'rogmovies': 'https://rogmovies.beauty',
   'moviesdrive': 'https://new4.moviesdrive.christmas',
   'bollyflix': 'https://bollyflix.af',
   'movies4u': 'https://new6.movies4u.clinic',

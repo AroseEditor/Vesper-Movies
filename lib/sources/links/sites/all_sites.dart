@@ -13,6 +13,7 @@ import 'movies4u_source.dart';
 import 'moviesdrive_source.dart';
 import 'moviesmod_source.dart';
 import 'nfmirror_source.dart';
+import 'rogmovies_source.dart';
 import 'skymovies_source.dart';
 import 'streamingcommunity_source.dart';
 import 'topmovies_source.dart';
@@ -24,6 +25,7 @@ Map<ProviderKind, LinkSource> buildLinkSources(Web web) {
     FliCxSource(web),
     HdHub4uSource(web),
     VegaMoviesSource(web),
+    RogMoviesSource(web),
     MoviesDriveSource(web),
     BollyflixSource(web),
     Movies4uSource(web),

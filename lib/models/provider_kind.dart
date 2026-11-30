@@ -6,6 +6,7 @@ enum ProviderKind {
   dhakaflix('bdix_dhakaflix', 'DhakaFlix'),
   hdhub4u('hdhub4u', 'HDHub4u'),
   vegamovies('vegamovies', 'VegaMovies'),
+  rogmovies('rogmovies', 'RogMovies'),
   moviesdrive('moviesdrive', 'MoviesDrive'),
   bollyflix('bollyflix', 'Bollyflix'),
   movies4u('movies4u', 'Movies4u'),
