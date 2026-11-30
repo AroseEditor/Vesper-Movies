@@ -7,12 +7,15 @@ import 'package:html/parser.dart' as html;
 
 import '../../core/errors.dart';
 
+const _gateStagger = Duration(milliseconds: 60);
+
 class _Gate {
   _Gate(this._max);
 
   final int _max;
   int _active = 0;
   final Queue<Completer<void>> _waiting = Queue();
+  DateTime _lastStart = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<T> run<T>(Future<T> Function() task) async {
     if (_active >= _max) {
@@ -21,6 +24,9 @@ class _Gate {
       await turn.future;
     }
     _active++;
+    final wait = _lastStart.add(_gateStagger).difference(DateTime.now());
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+    _lastStart = DateTime.now();
     try {
       return await task();
     } finally {
