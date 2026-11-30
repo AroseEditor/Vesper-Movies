@@ -18,17 +18,33 @@ class MoviesDriveSource extends LinkSource {
   @override
   Future<List<Release>> find(LinkQuery query, {CancelToken? cancel}) async {
     final imdb = query.imdbId;
-    if (imdb == null) return const [];
-
-    final data = await web.json('$_base/search.php?q=$imdb', cancel: cancel);
-    final hits = data is Map ? data['hits'] : null;
-    if (hits is! List) return const [];
+    var hits = imdb == null
+        ? const []
+        : [
+            for (final hit in await _search(imdb, cancel))
+              if (hit is Map &&
+                  hit['document'] is Map &&
+                  '${(hit['document'] as Map)['imdb_id']}' == imdb)
+                hit,
+          ];
+    if (hits.isEmpty) {
+      hits = [
+        for (final hit in await _search(query.title, cancel))
+          if (hit is Map &&
+              hit['document'] is Map &&
+              strictTitle(
+                query.title,
+                cleanText('${(hit['document'] as Map)['post_title'] ?? ''}'),
+                year: query.isEpisode ? null : query.year,
+              ))
+            hit,
+      ];
+    }
 
     final releases = <Release>[];
     for (final hit in hits) {
       if (hit is! Map || hit['document'] is! Map) continue;
       final document = hit['document'] as Map;
-      if ('${document['imdb_id']}' != imdb) continue;
       final url = '$_base${document['permalink']}';
       try {
         final page = await web.get(url, cancel: cancel);
@@ -40,6 +56,15 @@ class MoviesDriveSource extends LinkSource {
       }
     }
     return dedupeReleases(releases);
+  }
+
+  Future<List<dynamic>> _search(String term, CancelToken? cancel) async {
+    final data = await web.json(
+      '$_base/search.php?q=${Uri.encodeQueryComponent(term)}',
+      cancel: cancel,
+    );
+    final hits = data is Map ? data['hits'] : null;
+    return hits is List ? hits : const [];
   }
 
   List<Release> _movie(Document document, LinkQuery query) {

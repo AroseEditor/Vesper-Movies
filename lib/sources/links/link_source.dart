@@ -166,11 +166,21 @@ bool strictTitle(String wanted, String found, {String? year}) {
   if (a.isEmpty || !(full == a || full.startsWith('$a '))) return false;
 
   final rest = full.substring(a.length).trim();
-  final next = rest.split(' ').first;
-  final boundary = RegExp(
-    r'^((19|20)\d{2}|s\d+|season|\d{3,4}p|4k|hindi|dual|multi|english|tamil|telugu|malayalam|kannada|web|hd|hq|org|full|movie|complete|uncut|extended|bluray|camrip|hdtc|hdts|predvd|nf|amzn)$',
-  );
-  if (rest.isNotEmpty && !boundary.hasMatch(next)) return false;
+  if (rest.isNotEmpty) {
+    final boundary = RegExp(
+      r'^((19|20)\d{2}|s\d+|season|\d{3,4}p|4k|hindi|dual|multi|english|tamil|telugu|malayalam|kannada|web|hd|hq|org|full|movie|complete|uncut|extended|bluray|camrip|hdtc|hdts|predvd|nf|amzn)$',
+    );
+    final sequel = RegExp(r'^(\d{1,2}|ii|iii|iv|v|vi|part|chapter|returns|reloaded|revenge)$');
+    var matched = false;
+    for (final token in rest.split(' ').take(6)) {
+      if (sequel.hasMatch(token)) break;
+      if (boundary.hasMatch(token)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) return false;
+  }
 
   final wantedYear = int.tryParse(year ?? '');
   final foundYear = int.tryParse(RegExp(r'\b(19|20)\d{2}\b').firstMatch(rest)?.group(0) ?? '');

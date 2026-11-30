@@ -19,13 +19,10 @@ class BollyflixSource extends LinkSource {
   @override
   Future<List<Release>> find(LinkQuery query, {CancelToken? cancel}) async {
     final imdb = query.imdbId;
-    if (imdb == null) return const [];
-
-    final search = await web.get('$_base/search/$imdb', cancel: cancel);
-    final posts = [
-      for (final anchor in search.document.querySelectorAll('div > article > a'))
-        if ((anchor.attributes['href'] ?? '').startsWith('http')) anchor.attributes['href']!,
-    ];
+    var posts = imdb == null ? const <String>[] : await _search(imdb, null, cancel);
+    if (posts.isEmpty) {
+      posts = await _search(query.title, query, cancel);
+    }
 
     final releases = <Release>[];
     for (final post in posts.take(3)) {
@@ -64,6 +61,23 @@ class BollyflixSource extends LinkSource {
       }
     }
     return dedupeReleases(releases);
+  }
+
+  Future<List<String>> _search(String term, LinkQuery? filter, CancelToken? cancel) async {
+    final search = await web.get('$_base/search/${Uri.encodeComponent(term)}', cancel: cancel);
+    final posts = <String>[];
+    for (final anchor in search.document.querySelectorAll('div > article > a')) {
+      final href = anchor.attributes['href'] ?? '';
+      if (!href.startsWith('http')) continue;
+      if (filter != null) {
+        final label = cleanText(anchor.attributes['title'] ?? anchor.text);
+        if (!strictTitle(filter.title, label, year: filter.isEpisode ? null : filter.year)) {
+          continue;
+        }
+      }
+      posts.add(href);
+    }
+    return posts;
   }
 
   Future<String?> _unwrap(String href, CancelToken? cancel) async {

@@ -318,7 +318,7 @@ Future<List<Release>> _safeLinkReleases(
     final result = await source
         .find(query, cancel: cancel)
         .timeout(
-          const Duration(seconds: 7),
+          const Duration(seconds: 17),
           onTimeout: () {
             debugPrint('link source ${source.kind} timed out');
             return const <Release>[];
