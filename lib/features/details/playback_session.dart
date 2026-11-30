@@ -21,7 +21,6 @@ import '../../sources/source_matcher.dart';
 import '../../storage/library_controller.dart';
 import 'details_controller.dart';
 
-const _maxAttempts = 8;
 const _placeholderLimit = Duration(minutes: 12);
 const _playableTimeout = Duration(seconds: 35);
 const _loadTimeout = Duration(seconds: 25);
@@ -439,12 +438,9 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
     }
 
     final failures = <ProviderKind, int>{};
-    var attempts = 0;
     for (final release in ordered) {
       if (generation != _generation) return;
-      if (attempts >= _maxAttempts) break;
       if ((failures[release.kind] ?? 0) >= 2) continue;
-      attempts++;
       if (await _tryRelease(generation, release, startAt ?? Duration.zero)) return;
       failures[release.kind] = (failures[release.kind] ?? 0) + 1;
     }

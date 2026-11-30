@@ -1,8 +1,34 @@
+import 'dart:async';
+import 'dart:collection';
+
 import 'package:dio/dio.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
 import '../../core/errors.dart';
+
+class _Gate {
+  _Gate(this._max);
+
+  final int _max;
+  int _active = 0;
+  final Queue<Completer<void>> _waiting = Queue();
+
+  Future<T> run<T>(Future<T> Function() task) async {
+    if (_active >= _max) {
+      final turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future;
+    }
+    _active++;
+    try {
+      return await task();
+    } finally {
+      _active--;
+      if (_waiting.isNotEmpty) _waiting.removeFirst().complete();
+    }
+  }
+}
 
 const String webUserAgent =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -40,6 +66,7 @@ class Web {
           );
 
   final Dio _dio;
+  final _Gate _gate = _Gate(8);
 
   static String cookieHeader(Map<String, String> cookies) =>
       cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
@@ -64,10 +91,12 @@ class Web {
     CancelToken? cancel,
   }) async {
     try {
-      final response = await _dio.get<String>(
-        url,
-        cancelToken: cancel,
-        options: Options(headers: _headers(headers, referer, cookies)),
+      final response = await _gate.run(
+        () => _dio.get<String>(
+          url,
+          cancelToken: cancel,
+          options: Options(headers: _headers(headers, referer, cookies)),
+        ),
       );
       final status = response.statusCode ?? 0;
       if (status == 404) throw const NotFound();
@@ -87,15 +116,17 @@ class Web {
     CancelToken? cancel,
   }) async {
     try {
-      final response = await _dio.post<String>(
-        url,
-        data: form,
-        cancelToken: cancel,
-        options: Options(
-          contentType: Headers.formUrlEncodedContentType,
-          followRedirects: false,
-          validateStatus: (status) => status != null && status < 500,
-          headers: _headers(headers, referer, cookies),
+      final response = await _gate.run(
+        () => _dio.post<String>(
+          url,
+          data: form,
+          cancelToken: cancel,
+          options: Options(
+            contentType: Headers.formUrlEncodedContentType,
+            followRedirects: false,
+            validateStatus: (status) => status != null && status < 500,
+            headers: _headers(headers, referer, cookies),
+          ),
         ),
       );
       final location = response.headers.value('location');
@@ -117,16 +148,18 @@ class Web {
     CancelToken? cancel,
   }) async {
     try {
-      return await _dio.request<String>(
-        url,
-        data: form,
-        cancelToken: cancel,
-        options: Options(
-          method: method,
-          followRedirects: follow,
-          contentType: form == null ? null : Headers.formUrlEncodedContentType,
-          validateStatus: (status) => status != null && status < 600,
-          headers: headers,
+      return await _gate.run(
+        () => _dio.request<String>(
+          url,
+          data: form,
+          cancelToken: cancel,
+          options: Options(
+            method: method,
+            followRedirects: follow,
+            contentType: form == null ? null : Headers.formUrlEncodedContentType,
+            validateStatus: (status) => status != null && status < 600,
+            headers: headers,
+          ),
         ),
       );
     } on DioException catch (error) {
@@ -148,12 +181,14 @@ class Web {
     CancelToken? cancel,
   }) async {
     try {
-      final response = await _dio.get<dynamic>(
-        url,
-        cancelToken: cancel,
-        options: Options(
-          responseType: ResponseType.json,
-          headers: _headers(headers, referer, cookies),
+      final response = await _gate.run(
+        () => _dio.get<dynamic>(
+          url,
+          cancelToken: cancel,
+          options: Options(
+            responseType: ResponseType.json,
+            headers: _headers(headers, referer, cookies),
+          ),
         ),
       );
       return response.data;
