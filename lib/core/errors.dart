@@ -25,7 +25,8 @@ sealed class SourceError implements Exception {
 
   @override
   String toString() => switch (this) {
-    NetworkError(:final code) => 'NetworkError($code)',
+    NetworkError(:final code, :final detail) =>
+      detail == null ? 'NetworkError($code)' : 'NetworkError($code: $detail)',
     RateLimited(:final retryAfterSeconds) => 'RateLimited($retryAfterSeconds)',
     NotFound() => 'NotFound',
     ParseError(:final where) => 'ParseError($where)',
@@ -35,10 +36,11 @@ sealed class SourceError implements Exception {
 }
 
 final class NetworkError extends SourceError {
-  const NetworkError(this.code, {this.timedOut = false});
+  const NetworkError(this.code, {this.timedOut = false, this.detail});
 
   final String code;
   final bool timedOut;
+  final String? detail;
 }
 
 final class RateLimited extends SourceError {

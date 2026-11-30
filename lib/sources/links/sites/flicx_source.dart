@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../models/provider_kind.dart';
 import '../../../models/release.dart';
+import '../../cloudflare/cf_browser_proxy.dart';
 import '../link_source.dart';
 import '../web.dart';
 
@@ -42,6 +43,8 @@ class FliCxSource extends LinkSource {
     final imdbId = query.imdbId;
     if (imdbId == null || imdbId.isEmpty) return const [];
 
+    final cookieFuture = CfBrowserProxy.instance.clearanceCookieHeader(_base, 'fli.cx');
+
     final path = query.isEpisode
         ? '$_base/api/sources/$imdbId?s=${query.season}&e=${query.episode}'
         : '$_base/api/sources/$imdbId';
@@ -79,9 +82,12 @@ class FliCxSource extends LinkSource {
       );
     }
 
+    final cookie = await cookieFuture;
+    final streamHeaders = cookie == null ? _streamHeaders : {..._streamHeaders, 'Cookie': cookie};
+
     final alive = await Future.wait([
       for (final candidate in candidates)
-        candidate.dedicated ? Future.value(true) : _probe(candidate.url, cancel),
+        candidate.dedicated ? Future.value(true) : _probe(candidate.url, cancel, cookie),
     ]);
     debugPrint('flicx alive=${alive.where((a) => a).length}/${alive.length}');
 
@@ -98,7 +104,7 @@ class FliCxSource extends LinkSource {
             SourceMirror(
               label: candidate.name,
               url: candidate.url,
-              headers: _streamHeaders,
+              headers: streamHeaders,
               directFile: true,
             ),
           ],
@@ -108,16 +114,23 @@ class FliCxSource extends LinkSource {
     return releases;
   }
 
-  Future<bool> _probe(String url, CancelToken? cancel) async {
+  Future<bool> _probe(String url, CancelToken? cancel, String? cookie) async {
     try {
       final response = await web
-          .raw(url, headers: const {'Referer': '$_base/', 'Range': 'bytes=0-512'}, cancel: cancel)
+          .raw(
+            url,
+            headers: {'Referer': '$_base/', 'Range': 'bytes=0-512', 'Cookie': ?cookie},
+            cancel: cancel,
+          )
           .timeout(_probeTimeout);
       final status = response.statusCode ?? 0;
       final body = (response.data ?? '').trimLeft();
-      return status >= 200 && status < 400 && body.startsWith('#EXTM3U');
+      if (status >= 200 && status < 400 && body.startsWith('#EXTM3U')) return true;
     } on Object {
-      return false;
+      // fall through to the browser-backed retry below
     }
+
+    final viaBrowser = await CfBrowserProxy.instance.fetchText(_base, url);
+    return viaBrowser != null && viaBrowser.trimLeft().startsWith('#EXTM3U');
   }
 }

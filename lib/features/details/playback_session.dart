@@ -392,13 +392,7 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
     final session = state;
     if (session == null) return;
 
-    List<Release> rank(List<Release> input) => rankForDevice(
-      input,
-      cap: ref.read(qualityCapProvider).maxHeight,
-      phone: Platform.isAndroid,
-      preferHindi: ref.read(preferHindiProvider),
-      health: ref.read(sourceHealthProvider),
-    );
+    List<Release> rank(List<Release> input) => input;
 
     List<Release> releases;
     try {
@@ -437,12 +431,9 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
       return;
     }
 
-    final failures = <ProviderKind, int>{};
     for (final release in ordered) {
       if (generation != _generation) return;
-      if ((failures[release.kind] ?? 0) >= 2) continue;
       if (await _tryRelease(generation, release, startAt ?? Duration.zero)) return;
-      failures[release.kind] = (failures[release.kind] ?? 0) + 1;
     }
 
     if (generation == _generation) {
@@ -489,18 +480,20 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
     PlaybackSource source,
   ) async {
     final addonSubs = await _addonSubtitles(session);
-    if (addonSubs.isNotEmpty || source.subtitles.isNotEmpty) return addonSubs;
 
     final id = session.item.id.value;
     if (!id.startsWith('tt')) return addonSubs;
 
-    return fetchOpenSubtitles(
-          id,
-          season: session.isEpisode ? session.season : null,
-          episode: session.isEpisode ? session.episode : null,
-        )
-        .timeout(const Duration(seconds: 6), onTimeout: () => const <SubtitleOption>[])
-        .catchError((Object _) => const <SubtitleOption>[]);
+    final openSubs =
+        await fetchOpenSubtitles(
+              id,
+              season: session.isEpisode ? session.season : null,
+              episode: session.isEpisode ? session.episode : null,
+            )
+            .timeout(const Duration(seconds: 6), onTimeout: () => const <SubtitleOption>[])
+            .catchError((Object _) => const <SubtitleOption>[]);
+
+    return [...addonSubs, ...openSubs];
   }
 
   bool _isPlaceholder(Release release) {

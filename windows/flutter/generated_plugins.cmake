@@ -9,6 +9,8 @@ list(APPEND FLUTTER_PLUGIN_LIST
   sqlite3_flutter_libs
   url_launcher_windows
   media_kit_video
+  webview_all_windows
+  webview_windows
   window_manager
 )
 

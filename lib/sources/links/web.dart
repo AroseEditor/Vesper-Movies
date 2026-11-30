@@ -7,7 +7,7 @@ import 'package:html/parser.dart' as html;
 
 import '../../core/errors.dart';
 
-const _gateStagger = Duration(milliseconds: 60);
+const _gateStagger = Duration(milliseconds: 90);
 
 class _Gate {
   _Gate(this._max);
@@ -72,7 +72,7 @@ class Web {
           );
 
   final Dio _dio;
-  final _Gate _gate = _Gate(8);
+  final _Gate _gate = _Gate(6);
 
   static String cookieHeader(Map<String, String> cookies) =>
       cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
@@ -210,6 +210,7 @@ class Web {
       timedOut:
           error.type == DioExceptionType.connectionTimeout ||
           error.type == DioExceptionType.receiveTimeout,
+      detail: error.error?.toString() ?? error.message,
     );
   }
 }
