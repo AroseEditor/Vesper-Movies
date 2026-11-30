@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/errors.dart';
@@ -314,12 +315,21 @@ Future<List<Release>> _safeLinkReleases(
     episode: target.episode,
   );
   try {
-    return await source
+    final result = await source
         .find(query, cancel: cancel)
-        .timeout(const Duration(seconds: 7), onTimeout: () => const <Release>[]);
+        .timeout(
+          const Duration(seconds: 7),
+          onTimeout: () {
+            debugPrint('link source ${source.kind} timed out');
+            return const <Release>[];
+          },
+        );
+    debugPrint('link source ${source.kind} found ${result.length}');
+    return result;
   } on Cancelled {
     rethrow;
-  } on Object catch (_) {
+  } on Object catch (error) {
+    debugPrint('link source ${source.kind} failed: $error');
     return const [];
   }
 }

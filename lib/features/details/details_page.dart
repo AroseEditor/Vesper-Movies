@@ -181,6 +181,13 @@ class _DetailsBody extends ConsumerWidget {
       }
     }
 
+    ref.listen(
+      releasesProvider(
+        EpisodeRef(data.matches, data.item, season: playSeason, episode: playEpisode),
+      ),
+      (previous, next) {},
+    );
+
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(

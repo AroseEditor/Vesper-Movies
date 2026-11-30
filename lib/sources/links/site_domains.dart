@@ -13,7 +13,7 @@ const _prefsKey = 'sources.domains';
 
 const Map<String, String> _defaults = {
   'hdhub4u': 'https://new10.hdhub4u.cl',
-  'vegamovies': 'https://vegamovies.gallery',
+  'vegamovies': 'https://vegamovies.latino',
   'moviesdrive': 'https://new4.moviesdrive.christmas',
   'bollyflix': 'https://bollyflix.af',
   'movies4u': 'https://new6.movies4u.clinic',
@@ -21,9 +21,9 @@ const Map<String, String> _defaults = {
   'skymovies': 'https://skymovieshd.tube',
   'filmycab': 'https://filmycab.us',
   'uhdmovies': 'https://uhdmovies.my',
-  'topmovies': 'https://moviesleech.club',
-  'moviesmod': 'https://moviesmod.ai.in',
-  'downloadhub': 'https://d11.downloadhub.food',
+  'topmovies': 'https://moviesleech.help',
+  'moviesmod': 'https://moviesmod.free',
+  'downloadhub': 'https://d6.downloadhub.tw',
   'anizone': 'https://anizone.to',
   'streamingcommunity': 'https://streamingcommunityz.build',
   '4khdhub': 'https://4khdhub.one',

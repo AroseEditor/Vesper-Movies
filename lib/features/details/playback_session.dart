@@ -587,17 +587,17 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
       debugPrint('stream attempt ${release.kind.id} timed out opening the player: $error');
       _player.hardResetEngine();
       ref.read(sourceHealthProvider.notifier).record(release.kind, ok: false);
-      _lastFailureReason = '${release.kind.label}: timed out opening the player';
+      _lastFailureReason = '${release.kind.label}: TimeoutException ${error.toString()}';
       return false;
     } on SourceError catch (error) {
       debugPrint('stream attempt ${release.kind.id} source error: $error');
       ref.read(sourceHealthProvider.notifier).record(release.kind, ok: false);
       _lastFailureReason = '${release.kind.label}: ${error.runtimeType} ${error.toString()}';
       return false;
-    } on Object catch (error) {
-      debugPrint('stream attempt ${release.kind.id} failed: ${error.runtimeType}');
+    } on Object catch (error, stack) {
+      debugPrint('stream attempt ${release.kind.id} failed: $error\n$stack');
       ref.read(sourceHealthProvider.notifier).record(release.kind, ok: false);
-      _lastFailureReason = '${release.kind.label}: ${error.runtimeType}';
+      _lastFailureReason = '${release.kind.label}: ${error.runtimeType} ${error.toString()}';
       return false;
     }
   }

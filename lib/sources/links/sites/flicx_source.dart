@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../../models/provider_kind.dart';
 import '../../../models/release.dart';
@@ -6,7 +7,7 @@ import '../link_source.dart';
 import '../web.dart';
 
 const _base = 'https://fli.cx';
-const _probeTimeout = Duration(seconds: 4);
+const _probeTimeout = Duration(milliseconds: 1200);
 const _streamHeaders = {'Referer': '$_base/', 'Origin': _base, 'User-Agent': webUserAgent};
 
 String? _quality(Object? raw) {
@@ -39,11 +40,22 @@ class FliCxSource extends LinkSource {
   @override
   Future<List<Release>> find(LinkQuery query, {CancelToken? cancel}) async {
     final imdbId = query.imdbId;
-    if (imdbId == null || imdbId.isEmpty || query.isEpisode) return const [];
+    if (imdbId == null || imdbId.isEmpty) return const [];
 
-    final data = await web.json('$_base/api/sources/$imdbId', referer: '$_base/', cancel: cancel);
+    final path = query.isEpisode
+        ? '$_base/api/sources/$imdbId?s=${query.season}&e=${query.episode}'
+        : '$_base/api/sources/$imdbId';
+    Object? data;
+    try {
+      data = await web.json(path, referer: '$_base/', cancel: cancel);
+    } on Object catch (error) {
+      debugPrint('flicx fetch failed for $path: $error');
+      rethrow;
+    }
+    debugPrint('flicx path=$path dataType=${data.runtimeType}');
     if (data is! Map) return const [];
     final sources = data['sources'];
+    debugPrint('flicx sources=${sources is List ? sources.length : sources}');
     if (sources is! List) return const [];
 
     final candidates = <_Candidate>[];
@@ -65,6 +77,7 @@ class FliCxSource extends LinkSource {
       for (final candidate in candidates)
         candidate.dedicated ? Future.value(true) : _probe(candidate.url, cancel),
     ]);
+    debugPrint('flicx alive=${alive.where((a) => a).length}/${alive.length}');
 
     final releases = <Release>[];
     for (var i = 0; i < candidates.length; i++) {
@@ -95,7 +108,8 @@ class FliCxSource extends LinkSource {
           .raw(url, headers: const {'Referer': '$_base/', 'Range': 'bytes=0-512'}, cancel: cancel)
           .timeout(_probeTimeout);
       final status = response.statusCode ?? 0;
-      return status >= 200 && status < 400;
+      final body = (response.data ?? '').trimLeft();
+      return status >= 200 && status < 400 && body.startsWith('#EXTM3U');
     } on Object {
       return false;
     }
