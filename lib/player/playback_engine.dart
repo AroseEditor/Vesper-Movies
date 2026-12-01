@@ -244,7 +244,7 @@ class MpvEngine implements PlaybackEngine {
       'demuxer-readahead-secs': '900',
       'cache-pause': 'yes',
       'cache-pause-initial': 'yes',
-      'cache-pause-wait': '2',
+      'cache-pause-wait': '8',
       'demuxer-hysteresis-secs': '60',
       'network-timeout': '12',
       'keep-open': 'yes',
