@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../features/categories/categories_page.dart';
 import '../features/downloads/downloads_page.dart';
 import '../features/home/home_page.dart';
+import '../features/library/library_page.dart';
 import '../features/live_tv/live_tv_page.dart';
 import '../features/search/search_page.dart';
 import '../features/splash/splash_page.dart';
@@ -48,6 +49,14 @@ GoRouter buildRouter() {
               GoRoute(
                 path: AppDestination.search.path,
                 pageBuilder: (context, state) => const NoTransitionPage(child: SearchPage()),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppDestination.library.path,
+                pageBuilder: (context, state) => const NoTransitionPage(child: LibraryPage()),
               ),
             ],
           ),

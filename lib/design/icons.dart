@@ -8,6 +8,8 @@ abstract final class VesperIcons {
   static const search = Icons.search_rounded;
   static const liveTv = Icons.live_tv_rounded;
   static const liveTvOutline = Icons.live_tv_outlined;
+  static const library = Icons.bookmark_rounded;
+  static const libraryOutline = Icons.bookmark_outline_rounded;
   static const downloads = Icons.download_rounded;
   static const downloadsOutline = Icons.download_outlined;
   static const profile = Icons.person_rounded;
