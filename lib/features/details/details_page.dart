@@ -48,7 +48,8 @@ class _DetailsPageState extends ConsumerState<DetailsPage> {
 
   @override
   void dispose() {
-    _railHidden?.set(false);
+    final railHidden = _railHidden;
+    if (railHidden != null) Future(() => railHidden.set(false));
     super.dispose();
   }
 
