@@ -1,12 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/colors.dart';
 import '../design/icons.dart';
 import '../design/motion.dart';
 import '../design/typography.dart';
+import '../design/widgets/focusable_item.dart';
+import '../features/profiles/profile_picker_page.dart';
 import '../features/settings/settings_page.dart';
+import '../storage/profiles.dart';
 import 'destinations.dart';
 
 // Horizontal top bar shared by desktop (Windows + Linux) and TV. Matches
@@ -110,19 +114,28 @@ class _NavClockState extends State<_NavClock> {
   }
 }
 
-class _ProfileAvatar extends StatelessWidget {
+class _ProfileAvatar extends ConsumerWidget {
   const _ProfileAvatar();
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: const BoxDecoration(color: VesperColors.danger, shape: BoxShape.circle),
-      alignment: Alignment.center,
-      child: const Text(
-        'V',
-        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final profile = ref.watch(activeProfileDataProvider);
+
+    return FocusableItem(
+      onActivate: () =>
+          Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (context) => const ProfilePickerPage())),
+      borderRadius: 18,
+      scaleOnFocus: false,
+      semanticLabel: profile?.name ?? 'Profile',
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: const BoxDecoration(color: VesperColors.surfaceRaised, shape: BoxShape.circle),
+        alignment: Alignment.center,
+        child: profile == null
+            ? const Icon(VesperIcons.profile, size: 18, color: VesperColors.textSecondary)
+            : Text(profile.avatar, style: const TextStyle(fontSize: 18)),
       ),
     );
   }

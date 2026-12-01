@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/categories/categories_page.dart';
@@ -6,8 +7,10 @@ import '../features/downloads/downloads_page.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
 import '../features/live_tv/live_tv_page.dart';
+import '../features/profiles/profile_picker_page.dart';
 import '../features/search/search_page.dart';
 import '../features/splash/splash_page.dart';
+import '../storage/profiles.dart';
 import 'app_shell.dart';
 import 'destinations.dart';
 
@@ -22,7 +25,19 @@ GoRouter buildRouter() {
         path: '/splash',
         parentNavigatorKey: rootNavigatorKey,
         pageBuilder: (context, state) => NoTransitionPage(
-          child: SplashPage(onComplete: () => context.go(AppDestination.home.path)),
+          child: SplashPage(
+            onComplete: () {
+              final profiles = ProviderScope.containerOf(context).read(profilesProvider);
+              context.go(profiles.length > 1 ? '/profiles' : AppDestination.home.path);
+            },
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/profiles',
+        parentNavigatorKey: rootNavigatorKey,
+        pageBuilder: (context, state) => NoTransitionPage(
+          child: ProfilePickerPage(onPicked: () => context.go(AppDestination.home.path)),
         ),
       ),
       StatefulShellRoute.indexedStack(
