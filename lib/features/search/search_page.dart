@@ -7,8 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../design/colors.dart';
 import '../../design/icons.dart';
 import '../../design/typography.dart';
-import '../../design/widgets/poster_card.dart';
-import '../../design/widgets/shimmer.dart';
+import '../../design/widgets/media_row.dart';
 import '../../models/media.dart';
 import '../../shell/input_mode.dart';
 import '../details/details_page.dart';
@@ -349,26 +348,41 @@ class _SearchResults extends ConsumerWidget {
           );
         }
 
+        void open(CatalogItem item) =>
+            Navigator.of(context)
+                .push(MaterialPageRoute<void>(builder: (context) => DetailsPage(item: item)));
+
+        final movies = items.where((item) => item.mediaType == MediaType.movie).toList();
+        final series = items.where((item) => item.mediaType == MediaType.series).toList();
+
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(mode.gutter, 4, mode.gutter, mode.isTouch ? 108 : 32),
-              sliver: SliverGrid.builder(
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: mode.posterWidth + 24,
-                  childAspectRatio: 2 / 3.55,
-                  mainAxisSpacing: 16,
-                  crossAxisSpacing: 12,
-                ),
-                itemCount: items.length,
-                itemBuilder: (context, index) => PosterCard(
-                  item: items[index],
-                  width: mode.posterWidth,
-                  autofocus: mode.isTv && index == 0,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (context) => DetailsPage(item: items[index])),
+              padding: EdgeInsets.only(top: 4, bottom: mode.isTouch ? 108 : 32),
+              sliver: SliverList.list(
+                children: [
+                  MediaRow(
+                    title: 'Search (${items.length})',
+                    items: items,
+                    mode: mode,
+                    autofocusFirst: mode.isTv,
+                    onSelect: open,
                   ),
-                ),
+                  if (movies.isNotEmpty)
+                    MediaRow(
+                      title: 'Movies (${movies.length})',
+                      items: movies,
+                      mode: mode,
+                      onSelect: open,
+                    ),
+                  if (series.isNotEmpty)
+                    MediaRow(
+                      title: 'TV Shows (${series.length})',
+                      items: series,
+                      mode: mode,
+                      onSelect: open,
+                    ),
+                ],
               ),
             ),
           ],
@@ -385,17 +399,12 @@ class _ResultsSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      padding: EdgeInsets.fromLTRB(mode.gutter, 4, mode.gutter, 32),
-      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: mode.posterWidth + 24,
-        childAspectRatio: 2 / 3.55,
-        mainAxisSpacing: 16,
-        crossAxisSpacing: 12,
-      ),
-      itemCount: 12,
-      itemBuilder: (context, index) =>
-          Shimmer(width: mode.posterWidth, height: mode.posterWidth * 1.5),
+    return ListView(
+      padding: const EdgeInsets.only(top: 4, bottom: 32),
+      children: [
+        MediaRow(title: 'Search', items: const [], mode: mode, loading: true),
+        MediaRow(title: 'Movies', items: const [], mode: mode, loading: true),
+      ],
     );
   }
 }
