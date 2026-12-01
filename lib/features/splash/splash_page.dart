@@ -38,31 +38,58 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
     );
 
     _identScale = Tween<double>(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.22, curve: Curves.easeOutBack)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.22, curve: Curves.easeOutBack),
+      ),
     );
     _identOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.14, curve: Curves.easeOut)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.14, curve: Curves.easeOut),
+      ),
     );
     _bigVScale = Tween<double>(begin: 1.0, end: 0.32).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.30, 0.56, curve: Curves.easeInOutCubic)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.30, 0.56, curve: Curves.easeInOutCubic),
+      ),
     );
     _bigVOpacity = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.42, 0.56, curve: Curves.easeIn)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.42, 0.56, curve: Curves.easeIn),
+      ),
     );
     _wordmarkOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.32, 0.56, curve: Curves.easeOut)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.32, 0.56, curve: Curves.easeOut),
+      ),
     );
     _wordmarkScale = Tween<double>(begin: 0.92, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.32, 0.60, curve: Curves.easeOutCubic)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.32, 0.60, curve: Curves.easeOutCubic),
+      ),
     );
     _wordFadeOut = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.60, 0.72, curve: Curves.easeIn)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.60, 0.72, curve: Curves.easeIn),
+      ),
     );
     _zoomO = Tween<double>(begin: 1.0, end: 46.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.58, 0.88, curve: Curves.easeInCubic)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.58, 0.88, curve: Curves.easeInCubic),
+      ),
     );
     _exit = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.88, 1.0, curve: Curves.easeIn)),
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.88, 1.0, curve: Curves.easeIn),
+      ),
     );
 
     _controller.addStatusListener((status) {

@@ -129,182 +129,428 @@ class SettingsPage extends ConsumerWidget {
     final mode = ref.watch(inputModeProvider);
     final addons = ref.watch(addonsProvider).value ?? const <InstalledAddon>[];
     final history = ref.watch(libraryProvider).value?.history ?? const [];
+    final version = ref.watch(updateCheckProvider).value?.current;
+
+    final sections = <_SettingsSectionSpec>[
+      _SettingsSectionSpec(
+        key: _addonsKey,
+        icon: VesperIcons.source,
+        label: 'Stream addons',
+        group: 'SOURCES',
+        content: _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(
+                title: 'Stream addons',
+                subtitle:
+                    'Vesper resolves streams and subtitles from any Stremio compatible addon '
+                    'you add.',
+              ),
+              const SizedBox(height: 14),
+              if (addons.isEmpty)
+                const Text('No addons installed.', style: VesperType.body)
+              else
+                for (final addon in addons)
+                  _AddonRow(
+                    addon: addon,
+                    onToggle: () => ref.read(addonsProvider.notifier).toggle(addon),
+                    onRemove: () => ref.read(addonsProvider.notifier).remove(addon),
+                  ),
+              const SizedBox(height: 10),
+              _ActionButton(
+                icon: VesperIcons.add,
+                label: 'Add addon',
+                onTap: () => _addAddon(context, ref),
+              ),
+            ],
+          ),
+        ),
+      ),
+      _SettingsSectionSpec(
+        key: _playbackKey,
+        icon: VesperIcons.play,
+        label: 'Playback',
+        content: _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(
+                title: 'Playback',
+                subtitle:
+                    'Choose the player, and cap the stream quality on slow connections. Auto '
+                    'picks the best stream, preferring 1080p on phones. VLC opens the best '
+                    'direct stream.',
+              ),
+              const SizedBox(height: 14),
+              _SettingRow(
+                label: 'Play with',
+                value: ref.watch(playerChoiceProvider).label,
+                onPrevious: () => ref.read(playerChoiceProvider.notifier).cycle(),
+                onNext: () => ref.read(playerChoiceProvider.notifier).cycle(),
+              ),
+              _SettingRow(
+                label: 'Prefer Hindi audio',
+                value: ref.watch(preferHindiProvider) ? 'On' : 'Off',
+                onPrevious: () => ref.read(preferHindiProvider.notifier).toggle(),
+                onNext: () => ref.read(preferHindiProvider.notifier).toggle(),
+              ),
+              _SettingRow(
+                label: 'Maximum quality',
+                value: ref.watch(qualityCapProvider).label,
+                onPrevious: () => ref.read(qualityCapProvider.notifier).cycle(-1),
+                onNext: () => ref.read(qualityCapProvider.notifier).cycle(1),
+              ),
+            ],
+          ),
+        ),
+      ),
+      _SettingsSectionSpec(
+        key: _subtitlesKey,
+        icon: VesperIcons.subtitles,
+        label: 'Subtitles',
+        content: const _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SectionHeader(
+                title: 'Subtitles',
+                subtitle:
+                    'These defaults apply to every stream. You can still change them mid play.',
+              ),
+              SizedBox(height: 14),
+              _SubtitleDefaults(),
+            ],
+          ),
+        ),
+      ),
+      _SettingsSectionSpec(
+        key: _historyKey,
+        icon: VesperIcons.stats,
+        label: 'Watch history',
+        content: _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(
+                title: 'Watch history',
+                subtitle: 'Continue Watching is built from what you have played.',
+              ),
+              const SizedBox(height: 14),
+              Text('${history.length} titles remembered', style: VesperType.body),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  _ActionButton(
+                    icon: VesperIcons.stats,
+                    label: 'View your watch stats',
+                    onTap: () =>
+                        Navigator.of(context)
+                            .push(MaterialPageRoute<void>(builder: (context) => const StatsPage())),
+                  ),
+                  _ActionButton(
+                    icon: VesperIcons.deleteItem,
+                    label: 'Clear history',
+                    onTap: () => ref.read(libraryProvider.notifier).clearHistory(),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      _SettingsSectionSpec(
+        key: _backupKey,
+        icon: VesperIcons.backup,
+        label: 'Backup',
+        content: _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(
+                title: 'Backup',
+                subtitle:
+                    'Save My List, watch history and addons to a file, or restore them after a '
+                    'reinstall.',
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  _ActionButton(
+                    icon: VesperIcons.backup,
+                    label: 'Back up to a file',
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final message = await exportBackup(ref);
+                      messenger.showSnackBar(SnackBar(content: Text(message)));
+                    },
+                  ),
+                  _ActionButton(
+                    icon: VesperIcons.restore,
+                    label: 'Restore from a file',
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final message = await importBackup(ref);
+                      messenger.showSnackBar(SnackBar(content: Text(message)));
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      _SettingsSectionSpec(
+        key: _discordKey,
+        icon: VesperIcons.cloud,
+        label: 'Discord',
+        content: _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(
+                title: 'Discord',
+                subtitle:
+                    'Shows what you are watching as your Discord activity. Only works on '
+                    'Windows/Linux with the Discord desktop app open.',
+              ),
+              const SizedBox(height: 14),
+              _SettingRow(
+                label: 'Show activity',
+                value: ref.watch(discordPresenceEnabledProvider) ? 'On' : 'Off',
+                onPrevious: () => ref.read(discordPresenceEnabledProvider.notifier).toggle(),
+                onNext: () => ref.read(discordPresenceEnabledProvider.notifier).toggle(),
+              ),
+            ],
+          ),
+        ),
+      ),
+      _SettingsSectionSpec(
+        key: _networkKey,
+        icon: VesperIcons.cloud,
+        label: 'Network',
+        content: const _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SectionHeader(
+                title: 'Network',
+                subtitle:
+                    'Vesper looks up servers over encrypted DNS so carrier blocks do not stop it. '
+                    'Turn the playback route off if videos will not start on your connection.',
+              ),
+              SizedBox(height: 14),
+              _PlaybackRouteToggle(),
+            ],
+          ),
+        ),
+      ),
+      _SettingsSectionSpec(
+        key: _updatesKey,
+        icon: VesperIcons.update,
+        label: 'Updates',
+        content: const _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SectionHeader(
+                title: 'Updates',
+                subtitle: 'Checks the public release list on GitHub. Nothing about you is sent.',
+              ),
+              SizedBox(height: 14),
+              _UpdateStatus(),
+            ],
+          ),
+        ),
+      ),
+      _SettingsSectionSpec(
+        key: _privacyKey,
+        icon: VesperIcons.warning,
+        label: 'Privacy',
+        content: const _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SectionHeader(
+                title: 'Privacy',
+                subtitle:
+                    'No telemetry, no analytics, no server run by this project. Logs never '
+                    'contain an IP, a search query or a full request URL.',
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
+
+    final showRail = !mode.isTouch;
 
     return Scaffold(
       backgroundColor: VesperColors.canvas,
       body: SafeArea(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(mode.gutter, 18, mode.gutter, 40),
+        child: Row(
           children: [
-            Row(
-              children: [
-                FocusableItem(
-                  onActivate: () => Navigator.of(context).maybePop(),
-                  borderRadius: 22,
-                  scaleOnFocus: false,
-                  semanticLabel: 'Back',
-                  child: const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Icon(VesperIcons.back, size: 24),
+            if (showRail) _SettingsRail(sections: sections),
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(mode.gutter, 18, mode.gutter, 40),
+                children: [
+                  Row(
+                    children: [
+                      FocusableItem(
+                        onActivate: () => Navigator.of(context).maybePop(),
+                        borderRadius: 22,
+                        scaleOnFocus: false,
+                        semanticLabel: 'Back',
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(VesperIcons.back, size: 24),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const Text('Settings', style: VesperType.sectionTitle),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                const Text('Settings', style: VesperType.sectionTitle),
-              ],
-            ),
-            const SizedBox(height: 26),
-            const _SectionHeader(
-              title: 'Stream addons',
-              subtitle: 'Vesper resolves streams and subtitles from any Stremio compatible addon you add.',
-            ),
-            const SizedBox(height: 10),
-            if (addons.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('No addons installed.', style: VesperType.body),
-              )
-            else
-              for (final addon in addons)
-                _AddonRow(
-                  addon: addon,
-                  onToggle: () => ref.read(addonsProvider.notifier).toggle(addon),
-                  onRemove: () => ref.read(addonsProvider.notifier).remove(addon),
-                ),
-            const SizedBox(height: 12),
-            _ActionButton(
-              icon: VesperIcons.add,
-              label: 'Add addon',
-              onTap: () => _addAddon(context, ref),
-            ),
-            const SizedBox(height: 32),
-            const _SectionHeader(
-              title: 'Playback',
-              subtitle:
-                  'Choose the player, and cap the stream quality on slow connections. Auto picks '
-                  'the best stream, preferring 1080p on phones. VLC opens the best direct stream.',
-            ),
-            const SizedBox(height: 10),
-            _SettingRow(
-              label: 'Play with',
-              value: ref.watch(playerChoiceProvider).label,
-              onPrevious: () => ref.read(playerChoiceProvider.notifier).cycle(),
-              onNext: () => ref.read(playerChoiceProvider.notifier).cycle(),
-            ),
-            _SettingRow(
-              label: 'Prefer Hindi audio',
-              value: ref.watch(preferHindiProvider) ? 'On' : 'Off',
-              onPrevious: () => ref.read(preferHindiProvider.notifier).toggle(),
-              onNext: () => ref.read(preferHindiProvider.notifier).toggle(),
-            ),
-            _SettingRow(
-              label: 'Maximum quality',
-              value: ref.watch(qualityCapProvider).label,
-              onPrevious: () => ref.read(qualityCapProvider.notifier).cycle(-1),
-              onNext: () => ref.read(qualityCapProvider.notifier).cycle(1),
-            ),
-            const SizedBox(height: 32),
-            const _SectionHeader(
-              title: 'Subtitles',
-              subtitle: 'These defaults apply to every stream. You can still change them mid play.',
-            ),
-            const SizedBox(height: 10),
-            const _SubtitleDefaults(),
-            const SizedBox(height: 32),
-            const _SectionHeader(
-              title: 'Watch history',
-              subtitle: 'Continue Watching is built from what you have played.',
-            ),
-            const SizedBox(height: 10),
-            Text('${history.length} titles remembered', style: VesperType.body),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                _ActionButton(
-                  icon: VesperIcons.stats,
-                  label: 'View your watch stats',
-                  onTap: () =>
-                      Navigator.of(context)
-                          .push(MaterialPageRoute<void>(builder: (context) => const StatsPage())),
-                ),
-                _ActionButton(
-                  icon: VesperIcons.deleteItem,
-                  label: 'Clear history',
-                  onTap: () => ref.read(libraryProvider.notifier).clearHistory(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 32),
-            const _SectionHeader(
-              title: 'Backup',
-              subtitle: 'Save My List, watch history and addons to a file, or restore them after a reinstall.',
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                _ActionButton(
-                  icon: VesperIcons.backup,
-                  label: 'Back up to a file',
-                  onTap: () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    final message = await exportBackup(ref);
-                    messenger.showSnackBar(SnackBar(content: Text(message)));
-                  },
-                ),
-                _ActionButton(
-                  icon: VesperIcons.restore,
-                  label: 'Restore from a file',
-                  onTap: () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    final message = await importBackup(ref);
-                    messenger.showSnackBar(SnackBar(content: Text(message)));
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 32),
-            const _SectionHeader(
-              title: 'Discord',
-              subtitle:
-                  'Shows what you are watching as your Discord activity. Only works on '
-                  'Windows/Linux with the Discord desktop app open.',
-            ),
-            const SizedBox(height: 10),
-            _SettingRow(
-              label: 'Show activity',
-              value: ref.watch(discordPresenceEnabledProvider) ? 'On' : 'Off',
-              onPrevious: () => ref.read(discordPresenceEnabledProvider.notifier).toggle(),
-              onNext: () => ref.read(discordPresenceEnabledProvider.notifier).toggle(),
-            ),
-            const SizedBox(height: 32),
-            const _SectionHeader(
-              title: 'Network',
-              subtitle:
-                  'Vesper looks up servers over encrypted DNS so carrier blocks do not stop it. '
-                  'Turn the playback route off if videos will not start on your connection.',
-            ),
-            const SizedBox(height: 12),
-            const _PlaybackRouteToggle(),
-            const SizedBox(height: 32),
-            const _SectionHeader(
-              title: 'Updates',
-              subtitle: 'Checks the public release list on GitHub. Nothing about you is sent.',
-            ),
-            const SizedBox(height: 12),
-            const _UpdateStatus(),
-            const SizedBox(height: 32),
-            const _SectionHeader(
-              title: 'Privacy',
-              subtitle:
-                  'No telemetry, no analytics, no server run by this project. Logs never contain '
-                  'an IP, a search query or a full request URL.',
+                  const SizedBox(height: 26),
+                  for (final section in sections) ...[
+                    KeyedSubtree(key: section.key, child: section.content),
+                    const SizedBox(height: 20),
+                  ],
+                  if (version != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'VESPER V$version',
+                      style: VesperType.label.copyWith(
+                        color: VesperColors.textTertiary,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+final _addonsKey = GlobalKey();
+final _playbackKey = GlobalKey();
+final _subtitlesKey = GlobalKey();
+final _historyKey = GlobalKey();
+final _backupKey = GlobalKey();
+final _discordKey = GlobalKey();
+final _networkKey = GlobalKey();
+final _updatesKey = GlobalKey();
+final _privacyKey = GlobalKey();
+
+class _SettingsSectionSpec {
+  const _SettingsSectionSpec({
+    required this.key,
+    required this.icon,
+    required this.label,
+    required this.content,
+    this.group,
+  });
+
+  final GlobalKey key;
+  final IconData icon;
+  final String label;
+  final String? group;
+  final Widget content;
+}
+
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: VesperColors.settingsCard,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _SettingsRail extends StatelessWidget {
+  const _SettingsRail({required this.sections});
+
+  final List<_SettingsSectionSpec> sections;
+
+  void _jumpTo(GlobalKey key) {
+    final context = key.currentContext;
+    if (context == null) return;
+    Scrollable.ensureVisible(
+      context,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      alignment: 0.05,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <Widget>[
+      const Text('Settings', style: VesperType.sectionTitle),
+      const SizedBox(height: 18),
+    ];
+
+    String? lastGroup;
+    for (final section in sections) {
+      if (section.group != null && section.group != lastGroup) {
+        if (lastGroup != null) items.add(const SizedBox(height: 14));
+        items.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              section.group!,
+              style: VesperType.label.copyWith(color: VesperColors.settingsSoft),
+            ),
+          ),
+        );
+      }
+      items.add(
+        FocusableItem(
+          onActivate: () => _jumpTo(section.key),
+          borderRadius: 8,
+          scaleOnFocus: false,
+          semanticLabel: section.label,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
+            child: Row(
+              children: [
+                Icon(section.icon, size: 18, color: VesperColors.settingsMuted),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    section.label,
+                    style: VesperType.body.copyWith(color: VesperColors.settingsText),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (section.group != null) lastGroup = section.group;
+    }
+
+    return SizedBox(
+      width: 220,
+      child: ListView(padding: const EdgeInsets.fromLTRB(20, 24, 12, 24), children: items),
     );
   }
 }
