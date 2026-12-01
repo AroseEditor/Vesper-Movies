@@ -242,12 +242,16 @@ class MpvEngine implements PlaybackEngine {
       'cache-pause-wait': '12',
       'demuxer-hysteresis-secs': '60',
       'network-timeout': '12',
-      'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,timeout=12000000',
       'keep-open': 'yes',
       'hr-seek': 'yes',
       'force-seekable': 'yes',
       'vd-lavc-threads': '0',
       'hwdec': 'auto-safe',
+      'load-unsafe-playlists': 'yes',
+      'stream-lavf-o':
+          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,'
+          'reconnect_delay_max=5,reconnect_on_http_error=404,429,500,502,503,504,'
+          'timeout=12000000',
       'hls-bitrate': switch (maxHeight) {
         <= 0 => 'max',
         <= 480 => '2000000',
