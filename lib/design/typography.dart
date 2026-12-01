@@ -4,32 +4,28 @@ import 'colors.dart';
 
 abstract final class VesperType {
   static const _family = 'Inter';
-  static const _display = 'Mona Sans';
-
-  static const display = TextStyle(
-    fontFamily: _display,
-    fontSize: 52,
-    height: 1.05,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -1.4,
-    color: VesperColors.textPrimary,
-  );
 
   static const heroTitle = TextStyle(
-    fontFamily: _display,
-    fontSize: 40,
-    height: 1.1,
-    fontWeight: FontWeight.w800,
+    fontFamily: _family,
+    fontSize: 48,
+    height: 1.05,
+    fontWeight: FontWeight.w900,
     letterSpacing: -1.0,
     color: VesperColors.textPrimary,
   );
 
+  // ARVIO has one hero size, not a separate bigger desktop-only one —
+  // device scaling is handled by InputMode.textScale. Kept as an alias so
+  // existing `mode.isTouch ? heroTitle : display` call sites still compile;
+  // Phase 4/5 collapses those down to plain `heroTitle`.
+  static const display = heroTitle;
+
   static const sectionTitle = TextStyle(
-    fontFamily: _display,
+    fontFamily: _family,
     fontSize: 20,
     height: 1.2,
     fontWeight: FontWeight.w700,
-    letterSpacing: -0.2,
+    letterSpacing: 0.5,
     color: VesperColors.textPrimary,
   );
 
@@ -43,10 +39,18 @@ abstract final class VesperType {
 
   static const body = TextStyle(
     fontFamily: _family,
-    fontSize: 15,
+    fontSize: 14,
     height: 1.5,
     fontWeight: FontWeight.w400,
     color: VesperColors.textSecondary,
+  );
+
+  static const bodyLarge = TextStyle(
+    fontFamily: _family,
+    fontSize: 18,
+    height: 1.4,
+    fontWeight: FontWeight.w500,
+    color: VesperColors.textPrimary,
   );
 
   static const bodyStrong = TextStyle(
@@ -59,9 +63,10 @@ abstract final class VesperType {
 
   static const meta = TextStyle(
     fontFamily: _family,
-    fontSize: 13,
+    fontSize: 11,
     height: 1.4,
     fontWeight: FontWeight.w500,
+    letterSpacing: 0.4,
     color: VesperColors.textTertiary,
   );
 
@@ -69,18 +74,26 @@ abstract final class VesperType {
     fontFamily: _family,
     fontSize: 12,
     height: 1.2,
-    fontWeight: FontWeight.w600,
+    fontWeight: FontWeight.w700,
     letterSpacing: 0.4,
     color: VesperColors.textSecondary,
   );
 
   static const button = TextStyle(
     fontFamily: _family,
-    fontSize: 15,
+    fontSize: 14,
     height: 1.2,
     fontWeight: FontWeight.w700,
-    letterSpacing: 0.1,
+    letterSpacing: 0.5,
     color: VesperColors.canvas,
+  );
+
+  static const badge = TextStyle(
+    fontFamily: _family,
+    fontSize: 9,
+    height: 1.1,
+    fontWeight: FontWeight.w700,
+    color: VesperColors.textPrimary,
   );
 
   static TextStyle scaledForTv(TextStyle base) =>

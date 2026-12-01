@@ -14,6 +14,7 @@ import '../../design/widgets/poster_card.dart';
 import '../../design/widgets/shimmer.dart';
 import '../../models/media.dart';
 import '../../shell/input_mode.dart';
+import '../../shell/rail_visibility.dart';
 import '../../storage/library_controller.dart';
 import '../categories/categories_page.dart';
 import 'details_controller.dart';
@@ -32,6 +33,20 @@ class DetailsPage extends ConsumerStatefulWidget {
 
 class _DetailsPageState extends ConsumerState<DetailsPage> {
   int? _season;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(railHiddenProvider.notifier).set(true);
+    });
+  }
+
+  @override
+  void dispose() {
+    ref.read(railHiddenProvider.notifier).set(false);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

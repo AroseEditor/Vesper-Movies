@@ -10,6 +10,7 @@ abstract final class VesperIcons {
   static const liveTvOutline = Icons.live_tv_outlined;
   static const downloads = Icons.download_rounded;
   static const downloadsOutline = Icons.download_outlined;
+  static const profile = Icons.person_rounded;
 
   static const play = Icons.play_arrow_rounded;
   static const pause = Icons.pause_rounded;

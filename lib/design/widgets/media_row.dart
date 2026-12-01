@@ -21,6 +21,7 @@ class MediaRow extends StatefulWidget {
     this.loading = false,
     this.autofocusFirst = false,
     this.menuOf,
+    this.onViewAll,
   });
 
   final String title;
@@ -31,6 +32,7 @@ class MediaRow extends StatefulWidget {
   final bool loading;
   final bool autofocusFirst;
   final List<MenuAction> Function(CatalogItem item)? menuOf;
+  final VoidCallback? onViewAll;
 
   @override
   State<MediaRow> createState() => _MediaRowState();
@@ -77,6 +79,27 @@ class _MediaRowState extends State<MediaRow> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                if (widget.onViewAll != null) ...[
+                  InkWell(
+                    onTap: widget.onViewAll,
+                    borderRadius: BorderRadius.circular(4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'View all',
+                          style: VesperType.body.copyWith(color: VesperColors.textSecondary),
+                        ),
+                        const Icon(
+                          VesperIcons.chevronRight,
+                          size: 16,
+                          color: VesperColors.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
                 if (widget.mode.usesPointer && widget.items.isNotEmpty) ...[
                   RowArrow(icon: VesperIcons.chevronLeft, onTap: () => _nudge(-1)),
                   const SizedBox(width: 4),

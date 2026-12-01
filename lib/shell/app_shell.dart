@@ -9,6 +9,7 @@ import '../design/colors.dart';
 import 'bottom_dock.dart';
 import 'destinations.dart';
 import 'input_mode.dart';
+import 'rail_visibility.dart';
 import 'top_nav_bar.dart';
 
 class AppShell extends ConsumerStatefulWidget {
@@ -46,6 +47,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
+  // The nav bar is horizontal (top), so the handoff between it and the body
+  // happens on the vertical axis.
   KeyEventResult _bodyKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.arrowUp) {
       return KeyEventResult.ignored;
@@ -106,11 +109,18 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   Widget build(BuildContext context) {
     final mode = ref.watch(inputModeProvider);
+    final railHidden = ref.watch(railHiddenProvider);
     ref.listen(updateCheckProvider, (_, next) => _announceUpdate(next.value));
 
     FocusManager.instance.highlightStrategy = mode.isTv
         ? FocusHighlightStrategy.alwaysTraditional
         : FocusHighlightStrategy.automatic;
+
+    final orientation = MediaQuery.orientationOf(context);
+    final usesTopBar =
+        !railHidden &&
+        (mode.isTv || mode.isDesktop || (mode.isTouch && orientation == Orientation.landscape));
+    final usesBottomDock = !railHidden && mode.isTouch && orientation == Orientation.portrait;
 
     final body = widget.navigationShell;
 
@@ -132,19 +142,19 @@ class _AppShellState extends ConsumerState<AppShell> {
               children: [
                 Positioned.fill(
                   child: Padding(
-                    padding: EdgeInsets.only(top: mode.usesRail ? TopNavBar.heightFor(mode) : 0),
+                    padding: EdgeInsets.only(top: usesTopBar ? TopNavBar.height : 0),
                     child: FocusScope(
                       node: _bodyScope,
                       child: Focus(
                         canRequestFocus: false,
                         skipTraversal: true,
-                        onKeyEvent: mode.usesRail ? _bodyKey : null,
+                        onKeyEvent: usesTopBar ? _bodyKey : null,
                         child: body,
                       ),
                     ),
                   ),
                 ),
-                if (mode.usesRail)
+                if (usesTopBar)
                   Positioned(
                     left: 0,
                     right: 0,
@@ -156,13 +166,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                       child: TopNavBar(
                         currentIndex: widget.navigationShell.currentIndex,
                         onSelect: _select,
-                        mode: mode,
                         scope: _railScope,
                         itemNodes: _railNodes,
+                        showClock: mode.isTv,
                       ),
                     ),
                   )
-                else
+                else if (usesBottomDock)
                   Positioned(
                     left: 0,
                     right: 0,

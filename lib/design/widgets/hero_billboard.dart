@@ -10,6 +10,7 @@ import '../motion.dart';
 import '../typography.dart';
 import 'focusable_item.dart';
 import 'glass_surface.dart';
+import 'imdb_badge.dart';
 import 'poster_card.dart';
 
 class HeroBillboard extends StatelessWidget {
@@ -189,7 +190,7 @@ class _TitleText extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       item.title,
-      style: mode.isTouch ? VesperType.heroTitle : VesperType.display,
+      style: VesperType.heroTitle,
       textAlign: mode.isTouch ? TextAlign.center : TextAlign.start,
       maxLines: 3,
       overflow: TextOverflow.ellipsis,
@@ -208,19 +209,7 @@ class _MetaLine extends StatelessWidget {
     final parts = <Widget>[];
 
     if (item.rating != null) {
-      parts.add(
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(VesperIcons.star, size: 15, color: VesperColors.accent),
-            const SizedBox(width: 3),
-            Text(
-              item.rating!.toStringAsFixed(1),
-              style: VesperType.meta.copyWith(color: VesperColors.textSecondary),
-            ),
-          ],
-        ),
-      );
+      parts.add(ImdbBadge(rating: item.rating!));
     }
     if (item.year != null) {
       parts.add(Text(item.year!, style: VesperType.meta));

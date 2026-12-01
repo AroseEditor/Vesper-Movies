@@ -53,7 +53,7 @@ void main() {
 
     await tester.pumpWidget(
       _host(
-        TopNavBar(currentIndex: 0, onSelect: (index) => selected = index, mode: InputMode.desktop),
+        TopNavBar(currentIndex: 0, onSelect: (index) => selected = index),
         mode: InputMode.desktop,
       ),
     );
@@ -67,6 +67,15 @@ void main() {
     await tester.pump();
 
     expect(selected, AppDestination.values.indexOf(AppDestination.search));
+  });
+
+  testWidgets('top nav bar shows a clock on tv only', (tester) async {
+    await tester.pumpWidget(
+      _host(TopNavBar(currentIndex: 0, onSelect: (_) {}, showClock: true), mode: InputMode.tv),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining(':'), findsOneWidget);
   });
 
   testWidgets('media row lays out one card per item', (tester) async {
@@ -111,7 +120,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('Harbour Lights'), findsOneWidget);
-    expect(find.text('2025  Film  7.4'), findsOneWidget);
+    expect(find.text('2025  Film'), findsOneWidget);
+    expect(find.text('7.4'), findsOneWidget);
 
     final art = tester.getRect(find.byType(PosterFallback));
     final label = tester.getRect(find.text('Harbour Lights'));

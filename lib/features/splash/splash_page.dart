@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../design/colors.dart';
-import '../../design/motion.dart';
-import 'v_ribbon_painter.dart';
 
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key, required this.onComplete, this.abbreviated = false});
@@ -17,12 +15,14 @@ class SplashPage extends StatefulWidget {
 
 class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late final Animation<double> _assemble;
-  late final Animation<double> _solidify;
-  late final Animation<double> _sweep;
-  late final Animation<double> _ribbonFade;
-  late final Animation<double> _wordmark;
+  late final Animation<double> _identScale;
+  late final Animation<double> _identOpacity;
+  late final Animation<double> _bigVScale;
+  late final Animation<double> _bigVOpacity;
+  late final Animation<double> _wordmarkOpacity;
   late final Animation<double> _wordmarkScale;
+  late final Animation<double> _zoomO;
+  late final Animation<double> _wordFadeOut;
   late final Animation<double> _exit;
 
   bool _finished = false;
@@ -34,42 +34,35 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
       vsync: this,
       duration: widget.abbreviated
           ? const Duration(milliseconds: 900)
-          : const Duration(milliseconds: 2800),
+          : const Duration(milliseconds: 2600),
     );
 
-    _assemble = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.0, 0.46, curve: Curves.linear),
+    _identScale = Tween<double>(begin: 0.8, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.22, curve: Curves.easeOutBack)),
     );
-    _solidify = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.36, 0.58, curve: Curves.easeOutCubic),
+    _identOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.14, curve: Curves.easeOut)),
     );
-    _sweep = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.46, 0.70, curve: Curves.easeInOutCubic),
+    _bigVScale = Tween<double>(begin: 1.0, end: 0.32).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.30, 0.56, curve: Curves.easeInOutCubic)),
     );
-    _ribbonFade = Tween<double>(begin: 1, end: 0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.62, 0.80, curve: Curves.easeInCubic),
-      ),
+    _bigVOpacity = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.42, 0.56, curve: Curves.easeIn)),
     );
-    _wordmark = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.60, 0.84, curve: Curves.easeOutCubic),
+    _wordmarkOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.32, 0.56, curve: Curves.easeOut)),
     );
-    _wordmarkScale = Tween<double>(begin: 0.86, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.60, 0.95, curve: VesperMotion.emphasized),
-      ),
+    _wordmarkScale = Tween<double>(begin: 0.92, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.32, 0.60, curve: Curves.easeOutCubic)),
     );
-    _exit = Tween<double>(begin: 1, end: 0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.92, 1.0, curve: Curves.easeInCubic),
-      ),
+    _wordFadeOut = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.60, 0.72, curve: Curves.easeIn)),
+    );
+    _zoomO = Tween<double>(begin: 1.0, end: 46.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.58, 0.88, curve: Curves.easeInCubic)),
+    );
+    _exit = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.88, 1.0, curve: Curves.easeIn)),
     );
 
     _controller.addStatusListener((status) {
@@ -96,6 +89,20 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
     super.dispose();
   }
 
+  static const _wordmarkStyle = TextStyle(
+    color: Colors.white,
+    fontWeight: FontWeight.w900,
+    fontSize: 56,
+    letterSpacing: 4,
+  );
+
+  static const _subtitleStyle = TextStyle(
+    color: Colors.white70,
+    fontWeight: FontWeight.w700,
+    fontSize: 20,
+    letterSpacing: 10,
+  );
+
   @override
   Widget build(BuildContext context) {
     return Focus(
@@ -111,7 +118,7 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
         behavior: HitTestBehavior.opaque,
         onTap: _skip,
         child: ColoredBox(
-          color: VesperColors.canvasDeep,
+          color: VesperColors.canvas,
           child: AnimatedBuilder(
             animation: _controller,
             builder: (context, child) {
@@ -120,38 +127,43 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: Alignment.center,
-                          radius: 0.9,
-                          colors: [Color(0xFF0E1A18), Color(0xFF080808)],
-                        ),
-                      ),
-                    ),
                     Opacity(
-                      opacity: _ribbonFade.value,
-                      child: CustomPaint(
-                        painter: VRibbonPainter(
-                          assemble: _assemble.value,
-                          solidify: _solidify.value,
-                          sweep: _sweep.value,
-                          barCount: 14,
+                      opacity: _bigVOpacity.value,
+                      child: Transform.scale(
+                        scale: _identScale.value * _bigVScale.value,
+                        child: Opacity(
+                          opacity: _identOpacity.value,
+                          child: Center(
+                            child: Text(
+                              'V',
+                              style: _wordmarkStyle.copyWith(fontSize: 220, letterSpacing: 0),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                     Center(
                       child: Opacity(
-                        opacity: _wordmark.value,
+                        opacity: (_wordmarkOpacity.value * _wordFadeOut.value).clamp(0.0, 1.0),
                         child: Transform.scale(
                           scale: _wordmarkScale.value,
-                          child: FractionallySizedBox(
-                            widthFactor: 0.62,
-                            child: Image.asset(
-                              'assets/icon.png',
-                              fit: BoxFit.contain,
-                              filterQuality: FilterQuality.medium,
-                            ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('VESPER', style: _wordmarkStyle),
+                              const SizedBox(height: 10),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text('M', style: _subtitleStyle),
+                                  Transform.scale(
+                                    scale: _zoomO.value,
+                                    child: const Text('O', style: _subtitleStyle),
+                                  ),
+                                  const Text('VIES', style: _subtitleStyle),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
                       ),

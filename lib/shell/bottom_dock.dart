@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/colors.dart';
 import '../design/motion.dart';
 import '../design/typography.dart';
+import '../design/widgets/glass_surface.dart';
 import 'destinations.dart';
 
 class BottomDock extends StatelessWidget {
@@ -20,12 +21,9 @@ class BottomDock extends StatelessWidget {
 
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, 10 + bottomInset * 0.4),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: VesperColors.surface.withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: VesperColors.divider),
-        ),
+      child: GlassSurface(
+        settings: VesperGlass.panel,
+        borderRadius: 22,
         child: SizedBox(
           height: _dockHeight,
           child: Padding(

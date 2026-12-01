@@ -7,6 +7,7 @@ import '../motion.dart';
 import '../typography.dart';
 import 'action_menu.dart';
 import 'focusable_item.dart';
+import 'imdb_badge.dart';
 
 String upgradePosterUrl(String url) {
   if (!url.contains('images.metahub.space')) return url;
@@ -74,6 +75,12 @@ class _PosterCardState extends State<PosterCard> {
                     compactFallback: widget.showLabel,
                     decodeWidth: widget.width,
                   ),
+                  if (widget.item.rating != null)
+                    Positioned(
+                      right: 6,
+                      bottom: widget.progress != null && widget.progress! > 0 ? 9 : 6,
+                      child: ImdbBadge(rating: widget.item.rating!, compact: true),
+                    ),
                   if (widget.progress != null && widget.progress! > 0)
                     Positioned(
                       left: 0,
@@ -140,7 +147,6 @@ class _PosterCardState extends State<PosterCard> {
     final parts = <String>[];
     if (item.year != null && item.year!.isNotEmpty) parts.add(item.year!);
     parts.add(item.isSeries ? 'Series' : 'Film');
-    if (item.rating != null) parts.add(item.rating!.toStringAsFixed(1));
     return parts.join('  ');
   }
 }

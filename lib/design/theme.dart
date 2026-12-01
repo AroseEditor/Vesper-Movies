@@ -9,8 +9,8 @@ abstract final class VesperTheme {
     const scheme = ColorScheme.dark(
       primary: VesperColors.accent,
       onPrimary: VesperColors.canvas,
-      secondary: VesperColors.accentAlt,
-      onSecondary: VesperColors.textPrimary,
+      secondary: VesperColors.accent,
+      onSecondary: VesperColors.canvas,
       surface: VesperColors.surface,
       onSurface: VesperColors.textPrimary,
       error: VesperColors.danger,
