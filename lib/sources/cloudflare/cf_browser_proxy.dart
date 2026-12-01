@@ -42,6 +42,24 @@ class CfBrowserProxy {
   String? _cachedCookieHeader;
   DateTime? _cookieExpiresAt;
 
+  // Every caller shares the one hidden webview, so serialize whoever
+  // navigates/evaluates on it -- otherwise two callers racing would stomp on
+  // each other's page load.
+  Future<void> _queue = Future.value();
+
+  Future<T> _exclusive<T>(Future<T> Function() task) {
+    final previous = _queue;
+    final completer = Completer<void>();
+    _queue = completer.future;
+    return previous.then((_) async {
+      try {
+        return await task();
+      } finally {
+        completer.complete();
+      }
+    });
+  }
+
   Future<void> attach(WebViewController controller) async {
     _controller = controller;
     try {
@@ -171,6 +189,30 @@ class CfBrowserProxy {
         return null;
       },
     );
+  }
+
+  // Loads a page in the shared hidden webview, lets its own scripts run for
+  // a bit, then evaluates an arbitrary JS expression and returns its string
+  // result. For sites whose real stream URL only exists after their own
+  // player script decodes/mutates it client-side -- there's no way to get
+  // that value from the raw HTML without actually running their JS.
+  Future<String?> evaluateOnPage(
+    String url,
+    String expression, {
+    Duration settle = const Duration(seconds: 4),
+  }) {
+    return _exclusive(() async {
+      final controller = _controller;
+      if (controller == null) return null;
+      try {
+        await controller.loadRequest(Uri.parse(url));
+        await Future<void>.delayed(settle);
+        final raw = await controller.runJavaScriptReturningResult(expression);
+        return _unwrapJsString(raw);
+      } on Object {
+        return null;
+      }
+    });
   }
 }
 
