@@ -35,18 +35,20 @@ class DetailsPage extends ConsumerStatefulWidget {
 
 class _DetailsPageState extends ConsumerState<DetailsPage> {
   int? _season;
+  RailHiddenNotifier? _railHidden;
 
   @override
   void initState() {
     super.initState();
+    _railHidden = ref.read(railHiddenProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(railHiddenProvider.notifier).set(true);
+      if (mounted) _railHidden?.set(true);
     });
   }
 
   @override
   void dispose() {
-    ref.read(railHiddenProvider.notifier).set(false);
+    _railHidden?.set(false);
     super.dispose();
   }
 
