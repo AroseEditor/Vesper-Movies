@@ -82,7 +82,7 @@ class FliCxSource extends LinkSource {
       );
     }
 
-    final cookie = await cookieFuture;
+    final cookie = await cookieFuture.timeout(const Duration(seconds: 6), onTimeout: () => null);
     final streamHeaders = cookie == null ? _streamHeaders : {..._streamHeaders, 'Cookie': cookie};
 
     final alive = await Future.wait([

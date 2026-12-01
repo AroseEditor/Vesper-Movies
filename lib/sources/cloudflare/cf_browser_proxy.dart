@@ -63,31 +63,47 @@ class CfBrowserProxy {
     }
   }
 
-  Future<bool> _ensureReady(String origin) {
+  Future<bool> _ensureReady(String origin) async {
     if (_readyOrigin == origin && _readyFuture != null) return _readyFuture!;
     _readyOrigin = origin;
-    return _readyFuture = _warm(origin);
+    final future = _warm(origin);
+    _readyFuture = future;
+    final ready = await future;
+    if (!ready && _readyOrigin == origin) {
+      // Don't let a stuck/broken warm-up for this origin wedge every future
+      // attempt — let the next caller retry instead of reusing a dead future.
+      _readyOrigin = null;
+      _readyFuture = null;
+    }
+    return ready;
   }
 
   Future<bool> _warm(String origin) async {
     final controller = _controller;
     if (controller == null) return false;
     try {
-      await controller.loadRequest(Uri.parse(origin));
-      // Many Cloudflare "managed challenge" setups never render a visible
-      // interstitial at all — the real page shows immediately while the
-      // clearance check still runs invisibly in the background for a
-      // couple of seconds. Always give that a moment before trusting it.
-      await Future<void>.delayed(const Duration(milliseconds: 2500));
-      for (var attempt = 0; attempt < 14; attempt++) {
-        final title = await _title(controller);
-        if (!_looksLikeChallenge(title)) return true;
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-      }
-      return true;
+      return await _warmNow(
+        controller,
+        origin,
+      ).timeout(const Duration(seconds: 8), onTimeout: () => false);
     } on Object {
       return false;
     }
+  }
+
+  Future<bool> _warmNow(WebViewController controller, String origin) async {
+    await controller.loadRequest(Uri.parse(origin));
+    // Many Cloudflare "managed challenge" setups never render a visible
+    // interstitial at all — the real page shows immediately while the
+    // clearance check still runs invisibly in the background for a
+    // couple of seconds. Always give that a moment before trusting it.
+    await Future<void>.delayed(const Duration(milliseconds: 2500));
+    for (var attempt = 0; attempt < 8; attempt++) {
+      final title = await _title(controller);
+      if (!_looksLikeChallenge(title)) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return true;
   }
 
   Future<String> _title(WebViewController controller) async {
@@ -166,13 +182,17 @@ class CfBrowserProxyHost extends StatefulWidget {
 }
 
 class _CfBrowserProxyHostState extends State<CfBrowserProxyHost> {
-  late final WebViewController _controller;
-
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()..setJavaScriptMode(JavaScriptMode.unrestricted);
-    unawaited(CfBrowserProxy.instance.attach(_controller));
+    try {
+      final controller = WebViewController()..setJavaScriptMode(JavaScriptMode.unrestricted);
+      unawaited(CfBrowserProxy.instance.attach(controller));
+    } on Object {
+      // No working webview backend on this platform/build — the proxy stays
+      // unattached and every caller already treats that as "no clearance
+      // available" rather than failing.
+    }
   }
 
   @override
