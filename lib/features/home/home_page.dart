@@ -220,21 +220,28 @@ class _HeroCarouselState extends State<_HeroCarousel> {
     final item = spotlights[index];
     final key = item.id.toString();
 
+    final hero = AnimatedSwitcher(
+      duration: VesperMotion.imageCrossfade,
+      child: HeroBillboard(
+        key: ValueKey(key),
+        item: item,
+        mode: widget.mode,
+        description: widget.feed.spotlightOverviews[key],
+        autofocusPlay: widget.mode.isTv,
+        onPlay: () => widget.onOpen(item),
+        onInfo: () => widget.onOpen(item),
+        onToggleList: () => widget.onOpen(item),
+      ),
+    );
+
     return Stack(
       children: [
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 420),
-          child: HeroBillboard(
-            key: ValueKey(key),
-            item: item,
-            mode: widget.mode,
-            description: widget.feed.spotlightOverviews[key],
-            autofocusPlay: widget.mode.isTv,
-            onPlay: () => widget.onOpen(item),
-            onInfo: () => widget.onOpen(item),
-            onToggleList: () => widget.onOpen(item),
-          ),
-        ),
+        widget.mode.isTv
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                child: ClipRRect(borderRadius: BorderRadius.circular(18), child: hero),
+              )
+            : hero,
         if (spotlights.length > 1 && widget.mode.usesPointer) ...[
           Positioned(
             left: 10,
