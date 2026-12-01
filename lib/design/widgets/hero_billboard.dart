@@ -209,7 +209,7 @@ class _MetaLine extends StatelessWidget {
     final parts = <Widget>[];
 
     if (item.rating != null) {
-      parts.add(ImdbBadge(rating: item.rating!));
+      parts.add(ImdbBadge(rating: item.rating!.toStringAsFixed(1)));
     }
     if (item.year != null) {
       parts.add(Text(item.year!, style: VesperType.meta));

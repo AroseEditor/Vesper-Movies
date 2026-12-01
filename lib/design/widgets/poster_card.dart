@@ -79,7 +79,10 @@ class _PosterCardState extends State<PosterCard> {
                     Positioned(
                       right: 6,
                       bottom: widget.progress != null && widget.progress! > 0 ? 9 : 6,
-                      child: ImdbBadge(rating: widget.item.rating!, compact: true),
+                      child: ImdbBadge(
+                        rating: widget.item.rating!.toStringAsFixed(1),
+                        compact: true,
+                      ),
                     ),
                   if (widget.progress != null && widget.progress! > 0)
                     Positioned(

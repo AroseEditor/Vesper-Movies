@@ -99,6 +99,14 @@ class AudioTrackOption {
   final String label;
 }
 
+class CastMember {
+  const CastMember({required this.name, this.character, this.photoUrl});
+
+  final String name;
+  final String? character;
+  final String? photoUrl;
+}
+
 class MediaDetails {
   const MediaDetails({
     required this.id,
@@ -110,6 +118,8 @@ class MediaDetails {
     this.rating,
     this.director,
     this.cast,
+    this.castMembers = const [],
+    this.trailerUrl,
     this.posterUrl,
     this.backdropUrl,
     this.logoUrl,
@@ -139,6 +149,8 @@ class MediaDetails {
   final String? rating;
   final String? director;
   final String? cast;
+  final List<CastMember> castMembers;
+  final String? trailerUrl;
   final String? posterUrl;
   final String? backdropUrl;
   final String? logoUrl;
@@ -158,6 +170,8 @@ class MediaDetails {
     String? rating,
     List<String>? genres,
     List<Season>? seasons,
+    List<CastMember>? castMembers,
+    String? trailerUrl,
   }) {
     return MediaDetails(
       id: id,
@@ -169,6 +183,8 @@ class MediaDetails {
       rating: rating ?? this.rating,
       director: director,
       cast: cast,
+      castMembers: castMembers ?? this.castMembers,
+      trailerUrl: trailerUrl ?? this.trailerUrl,
       posterUrl: posterUrl,
       backdropUrl: backdropUrl ?? this.backdropUrl,
       logoUrl: logoUrl ?? this.logoUrl,

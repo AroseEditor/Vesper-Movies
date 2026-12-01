@@ -101,6 +101,14 @@ class TmdbSource implements MetadataSource {
         ? await _seasons(readInt(match, const ['id']), details.seasons, cancel)
         : null;
 
+    final cast = details.castMembers.isEmpty
+        ? await _cast(readInt(match, const ['id']), details.isSeries, cancel)
+        : null;
+
+    final trailer = details.trailerUrl == null
+        ? await _trailer(readInt(match, const ['id']), details.isSeries, cancel)
+        : null;
+
     return details.copyWith(
       description: details.description ?? readString(match, const ['overview']),
       backdropUrl:
@@ -108,7 +116,50 @@ class TmdbSource implements MetadataSource {
       logoUrl: details.logoUrl ?? logo,
       rating: details.rating ?? readDouble(match, const ['vote_average'])?.toStringAsFixed(1),
       seasons: seasons,
+      castMembers: cast,
+      trailerUrl: trailer,
     );
+  }
+
+  Future<String?> _trailer(int? tmdbId, bool isSeries, CancelToken? cancel) async {
+    if (tmdbId == null) return null;
+
+    final path = '${isSeries ? '/tv' : '/movie'}/$tmdbId/videos';
+    final payload = await _fetch(path, cancel);
+    final entries = readList(payload, const ['results']);
+    if (entries.isEmpty) return null;
+
+    for (final entry in entries) {
+      if (entry is! Map) continue;
+      if (readString(entry, const ['site']) != 'YouTube') continue;
+      if (readString(entry, const ['type']) != 'Trailer') continue;
+      final key = readString(entry, const ['key']);
+      if (key != null) return 'https://www.youtube.com/watch?v=$key';
+    }
+    return null;
+  }
+
+  Future<List<CastMember>?> _cast(int? tmdbId, bool isSeries, CancelToken? cancel) async {
+    if (tmdbId == null) return null;
+
+    final path = '${isSeries ? '/tv' : '/movie'}/$tmdbId/credits';
+    final payload = await _fetch(path, cancel);
+    final entries = readList(payload, const ['cast']);
+    if (entries.isEmpty) return null;
+
+    final members = <CastMember>[];
+    for (final entry in entries.take(20)) {
+      final name = readString(entry, const ['name']);
+      if (name == null) continue;
+      members.add(
+        CastMember(
+          name: name,
+          character: readString(entry, const ['character']),
+          photoUrl: TmdbImage.poster(readString(entry, const ['profile_path'])),
+        ),
+      );
+    }
+    return members.isEmpty ? null : members;
   }
 
   Future<List<Season>?> completeSeasons(MediaDetails details, {CancelToken? cancel}) async {

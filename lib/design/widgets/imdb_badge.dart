@@ -5,7 +5,7 @@ import '../colors.dart';
 class ImdbBadge extends StatelessWidget {
   const ImdbBadge({super.key, required this.rating, this.compact = false});
 
-  final double rating;
+  final String rating;
   final bool compact;
 
   @override
@@ -30,7 +30,7 @@ class ImdbBadge extends StatelessWidget {
           ),
           SizedBox(width: compact ? 3 : 4),
           Text(
-            rating.toStringAsFixed(1),
+            rating,
             style: TextStyle(
               color: Colors.black,
               fontWeight: FontWeight.w700,

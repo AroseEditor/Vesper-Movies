@@ -1,14 +1,16 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../design/colors.dart';
 import '../../design/icons.dart';
 import '../../design/motion.dart';
 import '../../design/typography.dart';
-import '../../design/widgets/action_menu.dart';
+import '../../design/widgets/cast_row.dart';
 import '../../design/widgets/choice_dialog.dart';
 import '../../design/widgets/focusable_item.dart';
+import '../../design/widgets/imdb_badge.dart';
 import '../../design/widgets/media_row.dart';
 import '../../design/widgets/poster_card.dart';
 import '../../design/widgets/shimmer.dart';
@@ -215,39 +217,16 @@ class _DetailsBody extends ConsumerWidget {
             playLabel: playLabel,
             progress: heroProgress,
             onPlay: () => _play(context, seasons, seasonNo: playSeason, episodeNo: playEpisode),
-            actions: isSeries
-                ? const []
-                : [
-                    MenuAction(
-                      icon: VesperIcons.source,
-                      label: 'Choose a stream',
-                      onSelected: () => _streams(context, ref, seasons),
-                    ),
-                    MenuAction(
-                      icon: VesperIcons.downloads,
-                      label: 'Download',
-                      onSelected: () => _streams(context, ref, seasons),
-                    ),
-                    MenuAction(
-                      icon: (library?.entryFor(id)?.completed ?? false)
-                          ? VesperIcons.unwatched
-                          : VesperIcons.watched,
-                      label: (library?.entryFor(id)?.completed ?? false)
-                          ? 'Mark as unwatched'
-                          : 'Mark as watched',
-                      onSelected: () => ref
-                          .read(libraryProvider.notifier)
-                          .setWatched(
-                            data.item,
-                            watched: !(library?.entryFor(id)?.completed ?? false),
-                          ),
-                    ),
-                  ],
+            onStreams: () => _streams(context, ref, seasons),
+            showMarkWatched: !isSeries,
             onBack: () => Navigator.of(context).maybePop(),
           ),
         ),
         SliverToBoxAdapter(
           child: _Synopsis(details: details, mode: mode),
+        ),
+        SliverToBoxAdapter(
+          child: CastRow(members: details.castMembers, gutter: mode.gutter),
         ),
         if (isSeries) ...[
           SliverToBoxAdapter(
@@ -331,10 +310,11 @@ class _Backdrop extends StatelessWidget {
     required this.playable,
     required this.matchLabel,
     required this.onPlay,
+    required this.onStreams,
     required this.onBack,
+    required this.showMarkWatched,
     this.playLabel = 'Play',
     this.progress,
-    this.actions = const [],
   });
 
   final CatalogItem item;
@@ -343,10 +323,11 @@ class _Backdrop extends StatelessWidget {
   final bool playable;
   final String? matchLabel;
   final VoidCallback onPlay;
+  final VoidCallback onStreams;
   final VoidCallback onBack;
+  final bool showMarkWatched;
   final String playLabel;
   final double? progress;
-  final List<MenuAction> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -400,9 +381,10 @@ class _Backdrop extends StatelessWidget {
               playable: playable,
               matchLabel: matchLabel,
               onPlay: onPlay,
+              onStreams: onStreams,
               playLabel: playLabel,
               progress: progress,
-              actions: actions,
+              showMarkWatched: showMarkWatched,
             ),
           ),
         ],
@@ -419,9 +401,10 @@ class _TitleBlock extends StatelessWidget {
     required this.playable,
     required this.matchLabel,
     required this.onPlay,
+    required this.onStreams,
     required this.playLabel,
+    required this.showMarkWatched,
     this.progress,
-    this.actions = const [],
   });
 
   final CatalogItem item;
@@ -430,9 +413,10 @@ class _TitleBlock extends StatelessWidget {
   final bool playable;
   final String? matchLabel;
   final VoidCallback onPlay;
+  final VoidCallback onStreams;
   final String playLabel;
+  final bool showMarkWatched;
   final double? progress;
-  final List<MenuAction> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -455,25 +439,22 @@ class _TitleBlock extends StatelessWidget {
         else
           Text(
             details.title,
-            style: mode.isTouch ? VesperType.heroTitle : VesperType.display,
+            style: VesperType.heroTitle,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
         const SizedBox(height: 12),
         _MetaRow(details: details),
         const SizedBox(height: 18),
-        Row(
-          children: [
-            _PlayButton(enabled: playable, label: playLabel, onTap: onPlay),
-            const SizedBox(width: 12),
-            _ListButton(item: item),
-            const SizedBox(width: 12),
-            if (matchLabel != null)
-              _SourceBadge(label: matchLabel!)
-            else
-              const _SourceBadge(label: 'No source found', muted: true),
-            if (actions.isNotEmpty) ...[const SizedBox(width: 4), ActionMenu(actions: actions)],
-          ],
+        _ActionsRow(
+          item: item,
+          details: details,
+          mode: mode,
+          playable: playable,
+          playLabel: playLabel,
+          onPlay: onPlay,
+          onStreams: onStreams,
+          showMarkWatched: showMarkWatched,
         ),
         if (progress != null && progress! > 0) ...[
           const SizedBox(height: 14),
@@ -495,6 +476,72 @@ class _TitleBlock extends StatelessWidget {
   }
 }
 
+class _ActionsRow extends StatelessWidget {
+  const _ActionsRow({
+    required this.item,
+    required this.details,
+    required this.mode,
+    required this.playable,
+    required this.playLabel,
+    required this.onPlay,
+    required this.onStreams,
+    required this.showMarkWatched,
+  });
+
+  final CatalogItem item;
+  final MediaDetails details;
+  final InputMode mode;
+  final bool playable;
+  final String playLabel;
+  final VoidCallback onPlay;
+  final VoidCallback onStreams;
+  final bool showMarkWatched;
+
+  @override
+  Widget build(BuildContext context) {
+    final secondary = [
+      _WatchlistButton(item: item, labeled: mode.isDesktop),
+      if (showMarkWatched) _WatchedButton(item: item, labeled: mode.isDesktop),
+      if (details.trailerUrl != null)
+        _TrailerButton(url: details.trailerUrl!, labeled: mode.isDesktop),
+    ];
+
+    if (mode.isDesktop) {
+      return Wrap(
+        spacing: 12,
+        runSpacing: 10,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _PlayButton(enabled: playable, label: playLabel, onTap: onPlay),
+          _SourceButton(label: 'Sources', labeled: true, onTap: onStreams),
+          ...secondary,
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            _PlayButton(enabled: playable, label: playLabel, onTap: onPlay),
+            const SizedBox(width: 12),
+            _SourceButton(label: 'Sources', labeled: true, onTap: onStreams),
+          ],
+        ),
+        if (secondary.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              for (final action in secondary) ...[action, const SizedBox(width: 22)],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _MetaRow extends StatelessWidget {
   const _MetaRow({required this.details});
 
@@ -502,42 +549,64 @@ class _MetaRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final parts = <Widget>[];
-
-    if (details.rating != null && details.rating!.isNotEmpty) {
-      parts.add(
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(VesperIcons.star, size: 15, color: VesperColors.accent),
-            const SizedBox(width: 3),
-            Text(details.rating!, style: VesperType.meta),
-          ],
-        ),
-      );
-    }
+    final line = <Widget>[];
     if (details.year != null && details.year!.isNotEmpty) {
-      parts.add(Text(details.year!, style: VesperType.meta));
+      line.add(Text(details.year!, style: VesperType.meta));
     }
     if (details.duration != null && details.duration!.isNotEmpty) {
-      parts.add(Text(details.duration!, style: VesperType.meta));
+      line.add(Text(details.duration!, style: VesperType.meta));
     }
-    parts.add(Text(details.isSeries ? 'Series' : 'Film', style: VesperType.meta));
-    for (final genre in details.genres.take(3)) {
-      parts.add(Text(genre, style: VesperType.meta));
-    }
+    line.add(Text(details.isSeries ? 'Series' : 'Film', style: VesperType.meta));
 
-    return Wrap(
-      spacing: 10,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (var i = 0; i < parts.length; i++) ...[
-          if (i > 0)
-            const Text('|', style: TextStyle(color: VesperColors.textTertiary, fontSize: 11)),
-          parts[i],
-        ],
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (details.rating != null && details.rating!.isNotEmpty)
+              ImdbBadge(rating: details.rating!),
+            for (final genre in details.genres.take(3)) _GenreChip(label: genre),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (var i = 0; i < line.length; i++) ...[
+              if (i > 0)
+                const Text('•', style: TextStyle(color: VesperColors.textTertiary, fontSize: 11)),
+              line[i],
+            ],
+          ],
+        ),
       ],
+    );
+  }
+}
+
+class _GenreChip extends StatelessWidget {
+  const _GenreChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: VesperColors.chip, borderRadius: BorderRadius.circular(3)),
+      child: Text(
+        label.toUpperCase(),
+        style: VesperType.label.copyWith(
+          fontSize: 10,
+          color: VesperColors.textSecondary,
+          letterSpacing: 0.4,
+        ),
+      ),
     );
   }
 }
@@ -586,37 +655,140 @@ class _PlayButton extends StatelessWidget {
   }
 }
 
-class _SourceBadge extends StatelessWidget {
-  const _SourceBadge({required this.label, this.muted = false});
+class _SourceButton extends StatelessWidget {
+  const _SourceButton({required this.label, required this.labeled, required this.onTap});
 
   final String label;
-  final bool muted;
+  final bool labeled;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: VesperColors.surface.withValues(alpha: 0.85),
-        borderRadius: BorderRadius.circular(5),
+    return _Pill(icon: VesperIcons.source, label: label, labeled: labeled, onTap: onTap);
+  }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill({required this.icon, required this.label, required this.labeled, this.onTap});
+
+  final IconData icon;
+  final String label;
+  final bool labeled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!labeled) return _IconAction(icon: icon, label: label, onTap: onTap);
+
+    return FocusableItem(
+      onActivate: onTap,
+      borderRadius: 999,
+      scaleOnFocus: false,
+      semanticLabel: label,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        decoration: BoxDecoration(
+          color: VesperColors.surfaceRaised,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: VesperColors.textPrimary),
+            const SizedBox(width: 8),
+            Text(label, style: VesperType.button.copyWith(color: VesperColors.textPrimary)),
+          ],
+        ),
       ),
-      child: Row(
+    );
+  }
+}
+
+class _IconAction extends StatelessWidget {
+  const _IconAction({required this.icon, required this.label, this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusableItem(
+      onActivate: onTap,
+      borderRadius: 999,
+      scaleOnFocus: false,
+      semanticLabel: label,
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            muted ? VesperIcons.warning : VesperIcons.source,
-            size: 15,
-            color: muted ? VesperColors.textTertiary : VesperColors.accent,
-          ),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: VesperType.label.copyWith(
-              color: muted ? VesperColors.textTertiary : VesperColors.textHover,
+          Container(
+            width: 44,
+            height: 44,
+            decoration: const BoxDecoration(
+              color: VesperColors.surfaceRaised,
+              shape: BoxShape.circle,
             ),
+            child: Icon(icon, size: 20, color: VesperColors.textPrimary),
           ),
+          const SizedBox(height: 6),
+          Text(label, style: VesperType.meta.copyWith(fontSize: 11)),
         ],
       ),
+    );
+  }
+}
+
+class _WatchlistButton extends ConsumerWidget {
+  const _WatchlistButton({required this.item, required this.labeled});
+
+  final CatalogItem item;
+  final bool labeled;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final saved = ref.watch(libraryProvider).value?.isFavourite(item.id.value) ?? false;
+
+    return _Pill(
+      icon: saved ? VesperIcons.check : VesperIcons.add,
+      label: saved ? 'In Watchlist' : 'Watchlist',
+      labeled: labeled,
+      onTap: () => ref.read(libraryProvider.notifier).toggleFavourite(item),
+    );
+  }
+}
+
+class _WatchedButton extends ConsumerWidget {
+  const _WatchedButton({required this.item, required this.labeled});
+
+  final CatalogItem item;
+  final bool labeled;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final watched = ref.watch(libraryProvider).value?.entryFor(item.id.value)?.completed ?? false;
+
+    return _Pill(
+      icon: watched ? VesperIcons.unwatched : VesperIcons.watched,
+      label: watched ? 'Mark Unwatched' : 'Mark Watched',
+      labeled: labeled,
+      onTap: () => ref.read(libraryProvider.notifier).setWatched(item, watched: !watched),
+    );
+  }
+}
+
+class _TrailerButton extends StatelessWidget {
+  const _TrailerButton({required this.url, required this.labeled});
+
+  final String url;
+  final bool labeled;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Pill(
+      icon: VesperIcons.play,
+      label: 'Trailer',
+      labeled: labeled,
+      onTap: () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
     );
   }
 }
@@ -786,10 +958,7 @@ class _DetailsSkeleton extends StatelessWidget {
                 Positioned(
                   left: mode.gutter,
                   bottom: 30,
-                  child: Text(
-                    item.title,
-                    style: mode.isTouch ? VesperType.heroTitle : VesperType.display,
-                  ),
+                  child: Text(item.title, style: VesperType.heroTitle),
                 ),
               ],
             ),
@@ -849,46 +1018,6 @@ class _DetailsError extends StatelessWidget {
                 ),
                 child: const Text('Go back', style: VesperType.button),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ListButton extends ConsumerWidget {
-  const _ListButton({required this.item});
-
-  final CatalogItem item;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final saved = ref.watch(libraryProvider).value?.isFavourite(item.id.value) ?? false;
-
-    return FocusableItem(
-      onActivate: () => ref.read(libraryProvider.notifier).toggleFavourite(item),
-      borderRadius: 6,
-      scaleOnFocus: false,
-      semanticLabel: saved ? 'Remove from My List' : 'Add to My List',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        decoration: BoxDecoration(
-          color: VesperColors.surface.withValues(alpha: 0.85),
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              saved ? VesperIcons.check : VesperIcons.add,
-              size: 21,
-              color: saved ? VesperColors.accent : VesperColors.textPrimary,
-            ),
-            const SizedBox(width: 7),
-            Text(
-              saved ? 'In List' : 'My List',
-              style: VesperType.button.copyWith(color: VesperColors.textPrimary),
             ),
           ],
         ),
