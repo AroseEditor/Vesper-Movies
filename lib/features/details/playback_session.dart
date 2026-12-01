@@ -153,6 +153,7 @@ List<Release> rankForDevice(
     if (cap > 0) _capRank(release, cap),
     release.isCam ? 1 : 0,
     _sourceRank(release),
+    release.dedicated ? 0 : 1,
     -(health[release.kind.id] ?? 0),
     if (preferHindi) hasHindi(release.language) ? 0 : 1,
     _heavyRank(release),

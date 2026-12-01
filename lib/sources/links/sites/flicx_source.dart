@@ -100,6 +100,7 @@ class FliCxSource extends LinkSource {
           kind: kind,
           filename: candidate.dedicated ? 'Flicx ${candidate.name}' : 'Flicx · ${candidate.name}',
           quality: candidate.quality,
+          dedicated: candidate.dedicated,
           mirrors: [
             SourceMirror(
               label: candidate.name,

@@ -27,6 +27,7 @@ class Release {
     this.mirrors = const [],
     this.resourceId,
     this.rip,
+    this.dedicated = false,
   });
 
   final ProviderKind kind;
@@ -40,6 +41,11 @@ class Release {
   final List<SourceMirror> mirrors;
   final String? resourceId;
   final String? rip;
+
+  // True for a source proxied through the provider's own fast, reliable
+  // domain (e.g. flicx's "dedicated" group) rather than a raw external CDN
+  // mirror that's prone to 503s and slow starts. Ranked above quality.
+  final bool dedicated;
 
   bool get isCam => rip == 'CAM' || rip == 'HDTS' || rip == 'HDTC' || rip == 'PreDVD';
 
