@@ -204,6 +204,11 @@ class MpvEngine implements PlaybackEngine {
     await _tune(maxHeight);
     final native = _native;
     if (native != null) {
+      try {
+        await native.setProperty('slang', 'en,eng,english');
+      } on Object catch (_) {
+        // fall through to plain auto-selection below
+      }
       for (final key in const ['sid', 'aid', 'vid']) {
         try {
           await native.setProperty(key, 'auto');

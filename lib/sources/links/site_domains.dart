@@ -26,7 +26,7 @@ const Map<String, String> _defaults = {
   'moviesmod': 'https://moviesmod.free',
   'downloadhub': 'https://d6.downloadhub.tw',
   'anizone': 'https://anizone.to',
-  'streamingcommunity': 'https://streamingcommunityz.build',
+  'streamingcommunity': 'https://streamingunity.day',
   '4khdhub': 'https://4khdhub.one',
   'hubcloud': 'https://hubcloud.ist',
   'vcloud': 'https://vcloud.fit',
