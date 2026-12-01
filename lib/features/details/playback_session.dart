@@ -158,6 +158,7 @@ List<Release> rankForDevice(
     _heavyRank(release),
     if (phone) _hardwareRank(release),
     if (cap <= 0 && phone) _phoneRank(release),
+    if (cap <= 0 && !phone) -release.sortResolution,
   ];
 
   indexed.sort((a, b) {
@@ -392,7 +393,13 @@ class PlaybackSessionNotifier extends Notifier<PlaybackSession?> {
     final session = state;
     if (session == null) return;
 
-    List<Release> rank(List<Release> input) => input;
+    List<Release> rank(List<Release> input) => rankForDevice(
+      input,
+      cap: ref.read(qualityCapProvider).maxHeight,
+      phone: Platform.isAndroid,
+      preferHindi: ref.read(preferHindiProvider),
+      health: ref.read(sourceHealthProvider),
+    );
 
     List<Release> releases;
     try {
