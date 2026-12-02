@@ -210,6 +210,10 @@ class EpisodeRef {
 
 final _releasesCache = MemoCache<String, List<Release>>(ttl: const Duration(minutes: 20));
 
+void invalidateReleasesCache(String itemId, int season, int episode) {
+  _releasesCache.invalidate('$itemId:$season:$episode');
+}
+
 const _raceWindow = Duration(milliseconds: 2500);
 
 Future<List<Release>> gatherReleases(

@@ -22,6 +22,7 @@ enum ProviderKind {
   streamingcommunity('streamingcommunity', 'StreamingCommunity'),
   fliCx('flicx', 'Flicx'),
   play4u('play4u', 'Play4u'),
+  gofile('gofile', 'Gofile'),
   addons('addons', 'Addons'),
   m3u('m3u', 'Live TV'),
   youtube('youtube', 'YouTube'),

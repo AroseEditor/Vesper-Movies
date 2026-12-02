@@ -37,6 +37,7 @@ abstract final class VesperIcons {
   static const sound = Icons.speaker_rounded;
 
   static const add = Icons.add_rounded;
+  static const link = Icons.link_rounded;
   static const check = Icons.check_rounded;
   static const close = Icons.close_rounded;
   static const back = Icons.arrow_back_rounded;

@@ -10,6 +10,7 @@ import '../../../design/widgets/focusable_item.dart';
 import '../../../downloads/download_queue.dart';
 import '../../../models/media.dart';
 import '../../../models/release.dart';
+import '../../../sources/links/gofile_links_store.dart';
 import '../../../sources/registry.dart';
 import '../../../sources/source_matcher.dart';
 import '../details_controller.dart';
@@ -76,6 +77,58 @@ class ReleaseSheet extends ConsumerWidget {
       season: season,
       episode: episode,
       preferred: release,
+    );
+  }
+
+  Future<void> _addLink(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = TextEditingController();
+    final url = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: VesperColors.surfaceRaised,
+        title: const Text('Add direct link', style: VesperType.bodyStrong),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: VesperType.body,
+          decoration: const InputDecoration(hintText: 'https://gofile.io/d/...'),
+          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    if (url == null || url.trim().isEmpty) return;
+
+    final itemId = item.id.value;
+    final key = gofileKeyFor(imdbId: itemId.startsWith('tt') ? itemId : null, title: title);
+    final added = await GofileLinksStore.instance.addLink(key, url);
+    if (!added) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('That link was not recognized.'),
+          backgroundColor: VesperColors.surfaceRaised,
+        ),
+      );
+      return;
+    }
+
+    invalidateReleasesCache(item.id.value, season, episode);
+    ref.invalidate(releasesProvider(EpisodeRef(matches, item, season: season, episode: episode)));
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Direct link added.'),
+        backgroundColor: VesperColors.surfaceRaised,
+      ),
     );
   }
 
@@ -193,6 +246,25 @@ class ReleaseSheet extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+              child: FocusableItem(
+                onActivate: () => _addLink(context, ref),
+                borderRadius: 8,
+                scaleOnFocus: false,
+                semanticLabel: 'Add direct link',
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  child: Row(
+                    children: [
+                      Icon(VesperIcons.link, size: 20, color: VesperColors.textSecondary),
+                      SizedBox(width: 12),
+                      Text('Add direct link', style: VesperType.body),
+                    ],
+                  ),
+                ),
               ),
             ),
             Flexible(

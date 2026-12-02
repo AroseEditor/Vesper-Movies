@@ -125,6 +125,7 @@ int _heavyRank(Release release) {
 }
 
 int _sourceRank(Release release) {
+  if (release.kind == ProviderKind.gofile) return -2;
   if (release.kind == ProviderKind.fliCx) return -1;
   if (release.kind == ProviderKind.downloadhub || release.kind == ProviderKind.nfmirror) return 1;
   return 0;
