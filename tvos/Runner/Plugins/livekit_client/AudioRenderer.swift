@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of livekit_client 2.13.2: made by tool/tvos/vendor_plugins.py, do not edit.
 /*
  * Copyright 2025 LiveKit
  *
@@ -27,13 +28,14 @@ import UIKit
 
 public class AudioRenderer: NSObject {
     public let rendererId: String
-    public let format: AVAudioFormat
+    public let format: AVAudioFormat // Target format
 
     private var eventSink: FlutterEventSink?
     private var channel: FlutterEventChannel?
 
     private var converter: AudioConverter?
 
+    // Weak ref
     private weak var _track: AudioTrack?
 
     public init(track: AudioTrack,
@@ -78,6 +80,12 @@ extension AudioRenderer: FlutterStreamHandler {
 }
 
 public extension AVAudioPCMBuffer {
+    /// Serializes audio data as raw interleaved bytes.
+    ///
+    /// Mono buffers are copied directly.
+    /// Multi-channel buffers are interleaved in sample order.
+    ///
+    /// Uses `FlutterStandardTypedData` to send a binary payload.
     func serializeAsBytes() -> [String: Any] {
         let channels = Int(format.channelCount)
         let frames = Int(frameLength)
@@ -91,8 +99,10 @@ public extension AVAudioPCMBuffer {
         if let int16ChannelData {
             let data: Data
             if channels == 1 {
+                // Fast path for mono.
                 data = Data(bytes: int16ChannelData[0], count: frames * MemoryLayout<Int16>.size)
             } else {
+                // Interleave channels
                 var bytes = Data(count: frames * channels * MemoryLayout<Int16>.size)
                 bytes.withUnsafeMutableBytes { raw in
                     let out = raw.bindMemory(to: Int16.self)
@@ -137,6 +147,7 @@ extension AudioRenderer: RTCAudioRenderer {
     public func render(pcmBuffer: AVAudioPCMBuffer) {
         guard let eventSink else { return }
 
+        // Create or update converter if needed
         if converter == nil || pcmBuffer.format != converter!.inputFormat || format != converter!.outputFormat {
             converter = AudioConverter(from: pcmBuffer.format, to: format)
         }
@@ -147,6 +158,7 @@ extension AudioRenderer: RTCAudioRenderer {
 
         let serializedBuffer = convertedBuffer.serializeAsBytes()
 
+        // Send the result to Flutter on the main thread
         DispatchQueue.main.async {
             eventSink(serializedBuffer)
         }

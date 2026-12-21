@@ -1,3 +1,10 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
+//
+//  FlutterSocketConnectionFrameReader.h
+//  RCTWebRTC
+//
+//  Created by Alex-Dan Bumbu on 06/01/2021.
+//
 
 #import <AVFoundation/AVFoundation.h>
 #import <WebRTC/RTCVideoCapturer.h>

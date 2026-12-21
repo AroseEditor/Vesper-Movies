@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of livekit_client 2.13.2: made by tool/tvos/vendor_plugins.py, do not edit.
 /*
  * Copyright 2025 LiveKit
  *
@@ -23,9 +24,11 @@ final class AudioConverter: Sendable {
     private let converter: AVAudioConverter
     private let outputBuffer: AVAudioPCMBuffer
 
+    /// Computes required frame capacity for output buffer.
     static func frameCapacity(from inputFormat: AVAudioFormat, to outputFormat: AVAudioFormat, inputFrameCount: AVAudioFrameCount) -> AVAudioFrameCount {
         let inputSampleRate = inputFormat.sampleRate
         let outputSampleRate = outputFormat.sampleRate
+        // Compute the output frame capacity based on sample rate ratio
         return AVAudioFrameCount(Double(inputFrameCount) * (outputSampleRate / inputSampleRate))
     }
 
@@ -45,6 +48,7 @@ final class AudioConverter: Sendable {
     func convert(from inputBuffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
         var error: NSError?
         #if swift(>=6.0)
+        // Won't be accessed concurrently, marking as nonisolated(unsafe) to avoid Atomics.
         nonisolated(unsafe) var bufferFilled = false
         #else
         var bufferFilled = false

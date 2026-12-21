@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "FlutterWebRTCPlugin.h"
 #import "AudioUtils.h"
 #import "CameraUtils.h"
@@ -59,6 +60,7 @@ NSArray<RTC_OBJC_TYPE(RTCVideoCodecInfo) *>* motifyH264ProfileLevelId(
         RTCH264ProfileLevelId* newProfileLevelId =
             [[RTCH264ProfileLevelId alloc] initWithProfile:profileLevelId.profile
                                                      level:RTCH264Level5_1];
+        // NSLog(@"profile-level-id: %@ => %@", hexString, [newProfileLevelId hexString]);
         NSMutableDictionary* parametersCopy = [[NSMutableDictionary alloc] init];
         [parametersCopy addEntriesFromDictionary:info.parameters];
         [parametersCopy setObject:[newProfileLevelId hexString] forKey:@"profile-level-id"];
@@ -125,22 +127,50 @@ void postEvent(FlutterEventSink _Nullable sink, id _Nullable event) {
   RTC_OBJC_TYPE(RTCCallbackLogger) * loggerCallback;
 }
 
+// Each Flutter engine registers its own plugin instance. The first one keeps
+// this slot, and the instance that creates the peer connection factory takes
+// it over, so native callers never end up on an instance without a factory.
+// A detached instance hands it on to another live one.
+// Guarded by @synchronized on the class.
 static FlutterWebRTCPlugin *sharedSingleton;
 
+// Weak on both sides so the map never keeps a messenger or an instance alive.
+// Guarded by @synchronized on the class.
 static NSMapTable<NSObject<FlutterBinaryMessenger>*, FlutterWebRTCPlugin*>* instancesByMessenger;
 
+// Process-global so it can be set from native code (e.g. another plugin) before
+// this plugin is even registered. Defaults to enabled. See
+// +setAudioSessionManagementEnabled:.
 static BOOL gAudioSessionManagementEnabled = YES;
 
+// Process-global RTCAudioDeviceModuleDelegate, set by an embedding plugin
+// (e.g. livekit_client) before the factory is created so it can own the audio
+// device module's engine-lifecycle callbacks. Held weakly — the embedder
+// retains it. See +setAudioDeviceModuleObserver:.
 static __weak id<RTCAudioDeviceModuleDelegate> gAudioDeviceModuleObserver = nil;
 
+// WARP (WebRTC Abridged Roundtrip Protocol, draft-uberti-tsvwg-warp) is opted
+// into through the `enableWARP` initialize() option. The part of it that
+// libwebrtc implements is `WebRTC-IceHandshakeDtls`, the DTLS handshake
+// piggybacked on the ICE STUN binding exchange. The trials end up in the
+// environment the peer connection factory is built with, so the base set is kept
+// in one place and re-applied with the extra trial from -initialize:, which runs
+// before the factory and any peer connection exist.
 static BOOL gWarpEnabled = NO;
 
+// `WebRTC-ForcePlayoutDelay` renders every frame as soon as it is decoded instead
+// of holding it back for the jitter buffer target delay. Opted into through the
+// `zeroPlayoutDelay` initialize() option, and read at the same moment as the
+// trials above.
 static NSString* const kFlutterWebRTCFieldTrialForcePlayoutDelay = @"WebRTC-ForcePlayoutDelay";
 static NSString* const kFlutterWebRTCFieldTrialZeroPlayoutDelayValue = @"min_ms:0,max_ms:0";
 
 static BOOL gZeroPlayoutDelayEnabled = NO;
 
 static void FlutterWebRTCApplyFieldTrials(void) {
+  // "Key/Value/" pairs. +configureFieldTrials: replaces the whole string and is
+  // read when the factory creates its environment, so every trial has to be in
+  // here, and this has to run before the factory is created.
   NSMutableString* fieldTrials = [NSMutableString
       stringWithFormat:@"%@/%@/", kRTCFieldTrialUseNWPathMonitor, kRTCFieldTrialEnabledValue];
   if (gWarpEnabled) {
@@ -151,6 +181,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     [fieldTrials appendFormat:@"%@/%@/", kFlutterWebRTCFieldTrialForcePlayoutDelay,
                               kFlutterWebRTCFieldTrialZeroPlayoutDelayValue];
   }
+  // Replaces the deprecated RTCInitFieldTrialDictionary(), which set a
+  // process-global instead (bugs.webrtc.org/42220378).
   [RTCPeerConnectionFactory configureFieldTrials:fieldTrials];
 }
 
@@ -225,6 +257,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 #endif
                                       withTextures:[registrar textures]];
   [registrar addMethodCallDelegate:instance channel:channel];
+  // The iOS engine only calls -detachFromEngineForRegistrar: on published instances.
   [registrar publish:instance];
 }
 
@@ -238,6 +271,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 
   self = [super init];
   @synchronized([FlutterWebRTCPlugin class]) {
+    // First wins. See the sharedSingleton declaration.
     if (sharedSingleton == nil) {
       sharedSingleton = self;
     }
@@ -296,6 +330,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
                                              object:session];
 #endif
 
+  // Observe audio device module events.
   _peerConnectionFactory.audioDeviceModule.observer = self;
 
   return self;
@@ -313,6 +348,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
   @synchronized([FlutterWebRTCPlugin class]) {
     [instancesByMessenger removeObjectForKey:_messenger];
     if (sharedSingleton == self) {
+      // Hand the slot on, preferring an instance that owns a factory.
       sharedSingleton = nil;
       for (id messenger in instancesByMessenger) {
         FlutterWebRTCPlugin* instance = [instancesByMessenger objectForKey:messenger];
@@ -357,6 +393,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 -(void) initLoggerCallback:(RTCLoggingSeverity)severity {
   if(loggerCallback == nil) {
     loggerCallback = [RTC_OBJC_TYPE(RTCCallbackLogger) new];
+    // The logger is an ivar and keeps this block, so a strong self would be a
+    // retain cycle that keeps the plugin alive after its engine is gone.
     __weak FlutterWebRTCPlugin* weakSelf = self;
     [loggerCallback start:^(NSString *logMessage) {
       postEvent(weakSelf.eventSink, @{
@@ -390,9 +428,12 @@ static void FlutterWebRTCApplyFieldTrials(void) {
                  severity:(RTCLoggingSeverity)severity
               enableWARP:(BOOL)enableWARP
         zeroPlayoutDelay:(BOOL)zeroPlayoutDelay {
+    // RTCSetMinDebugLogLevel(severity);
     [self initLoggerCallback:severity];
 
     if (!_peerConnectionFactory) {
+        // Field trials have to be in place before the factory builds its transports,
+        // so a later initialize: call cannot change them any more.
         if (enableWARP != gWarpEnabled || zeroPlayoutDelay != gZeroPlayoutDelayEnabled) {
           gWarpEnabled = enableWARP;
           gZeroPlayoutDelayEnabled = zeroPlayoutDelay;
@@ -405,8 +446,21 @@ static void FlutterWebRTCApplyFieldTrials(void) {
         VideoEncoderFactorySimulcast* simulcastFactory =
             [[VideoEncoderFactorySimulcast alloc] initWithPrimary:encoderFactory fallback:encoderFactory];
 
+        // Use the AVAudioEngine audio device module on iOS devices and macOS.
+        //
+        // macOS previously used the CoreAudio ADM (value 0) to avoid an
+        // AVAudioIONodeImpl::SetOutputFormat sample-rate assertion when the
+        // microphone toggled during screen share (#1986, #1990). That crash
+        // predates the audio engine stability fixes shipped in WebRTC-SDK
+        // 144.7559.04+ (webrtc-sdk/webrtc#228: guarded connect:to:format:,
+        // state-based voice-processing checks, engine recreate ordering).
+        // The AudioEngine ADM enables platform voice processing (Apple
+        // AEC/NS/AGC) and the audio processing options API on macOS.
+        // iOS devices also require the AudioEngine ADM because the CoreAudio ADM
+        // crashes when NSMicrophoneUsageDescription is absent (#2007, #2009).
         RTCAudioDeviceModuleType audioDeviceModuleType = RTCAudioDeviceModuleTypeAudioEngine;
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
+        // The AudioEngine ADM can expose a zero-rate input on the iOS Simulator.
         audioDeviceModuleType = RTCAudioDeviceModuleTypePlatformDefault;
 #endif
         _peerConnectionFactory =
@@ -416,17 +470,23 @@ static void FlutterWebRTCApplyFieldTrials(void) {
                                                              decoderFactory:decoderFactory
                                                       audioProcessingModule:_audioManager.audioProcessingModule];
 
+        // Take the sharedSingleton slot over from an instance that never
+        // created a factory.
         @synchronized([FlutterWebRTCPlugin class]) {
           if (sharedSingleton.peerConnectionFactory == nil) {
             sharedSingleton = self;
           }
         }
 
+        // Allow an embedding plugin (e.g. livekit_client) to own the audio
+        // device module's engine-lifecycle delegate. Only override the observer
+        // when one is registered, leaving default behavior unchanged otherwise.
         if (gAudioDeviceModuleObserver != nil) {
             _peerConnectionFactory.audioDeviceModule.observer = gAudioDeviceModuleObserver;
         }
 
 #if TARGET_OS_OSX
+        // CoreAudio ADM requires explicit device initialization on macOS
         RTCAudioDeviceModule* audioDeviceModule = [_peerConnectionFactory audioDeviceModule];
         if (audioDeviceModule) {
             NSArray* inputDevices = [audioDeviceModule inputDevices];
@@ -488,11 +548,16 @@ static void FlutterWebRTCApplyFieldTrials(void) {
       severity = [self str2LogSeverity:severityStr];
     }
 
+    // WARP (draft-uberti-tsvwg-warp): shortens the connection setup by running the
+    // DTLS handshake inside the ICE STUN binding exchange. Has to be known here,
+    // the field trial is read before any peer connection is built.
     BOOL enableWARP = NO;
     if (options[@"enableWARP"] != nil && [options[@"enableWARP"] isKindOfClass:[NSNumber class]]) {
       enableWARP = ((NSNumber*)options[@"enableWARP"]).boolValue;
     }
 
+    // Render frames as soon as they are decoded, trading jitter buffer smoothing
+    // for latency. Same timing constraint as WARP: it is a field trial.
     BOOL zeroPlayoutDelay = NO;
     if (options[@"zeroPlayoutDelay"] != nil &&
         [options[@"zeroPlayoutDelay"] isKindOfClass:[NSNumber class]]) {
@@ -521,6 +586,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     NSString* peerConnectionId = [[NSUUID UUID] UUIDString];
     peerConnection.flutterId = peerConnectionId;
 
+    /*Create Event Channel.*/
     peerConnection.eventChannel = [FlutterEventChannel
         eventChannelWithName:[NSString stringWithFormat:@"FlutterWebRTC/peerConnectionEvent%@",
                                                         peerConnectionId]
@@ -836,6 +902,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
       [self deactiveRtcAudioSession];
     }
     if (shouldCallResult) {
+      // do not call if will be called in stopCapturer above.
       result(nil);
     }
   } else if ([@"mediaStreamTrackSetEnable" isEqualToString:call.method]) {
@@ -956,18 +1023,26 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 
     RTCPeerConnection* peerConnection = self.peerConnections[peerConnectionId];
     if (peerConnection) {
+      // Closing twice is harmless, the native peer connection ignores the second call.
       [peerConnection close];
       peerConnection.closedByPlugin = YES;
 
+      // Clean up peerConnection's streams and tracks
       [peerConnection.remoteStreams removeAllObjects];
       [peerConnection.remoteTracks removeAllObjects];
 
+      // Stop delivering data channel events. There is no need to close the
+      // RTCDataChannel because it is owned by the RTCPeerConnection and the
+      // latter will close the former.
       NSMutableDictionary<NSString*, RTCDataChannel*>* dataChannels = peerConnection.dataChannels;
       for (NSString* dataChannelId in dataChannels) {
         dataChannels[dataChannelId].delegate = nil;
       }
 
       if (isDispose) {
+        // Dart cancels its event subscriptions before it calls dispose, so this
+        // is the first point where the stream handlers can go without leaving a
+        // pending cancel unanswered. Releasing them on close would do exactly that.
         for (NSString* dataChannelId in dataChannels) {
           [dataChannels[dataChannelId].eventChannel setStreamHandler:nil];
           dataChannels[dataChannelId].eventChannel = nil;
@@ -1780,9 +1855,11 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 #endif
     } else if ([@"startLocalRecording" isEqualToString:call.method]) {
       RTCAudioDeviceModule* adm = _peerConnectionFactory.audioDeviceModule;
+      // Run on background queue
       dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         NSInteger admResult = [adm initAndStartRecording];
 
+        // Return to main queue
         dispatch_async(dispatch_get_main_queue(), ^{
           if (admResult == 0) {
             result(nil);
@@ -1797,9 +1874,11 @@ static void FlutterWebRTCApplyFieldTrials(void) {
       });
     } else if ([@"stopLocalRecording" isEqualToString:call.method]) {
       RTCAudioDeviceModule* adm = _peerConnectionFactory.audioDeviceModule;
+      // Run on background queue
       dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         NSInteger admResult = [adm stopRecording];
 
+        // Return to main queue
         dispatch_async(dispatch_get_main_queue(), ^{
           if (admResult == 0) {
             result(nil);
@@ -1838,6 +1917,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
                                    details:nil]);
         return;
       }
+      // With mode restartEngine a mute-state transition rebuilds the audio
+      // engine, so keep this off the platform thread like the recording APIs.
       dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         NSInteger admResult = [adm setMuteMode:mode];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1864,6 +1945,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
                                    details:nil]);
         return;
       }
+      // With mode restartEngine muting rebuilds the audio engine, so keep
+      // this off the platform thread like the recording APIs.
       dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         NSInteger admResult = [adm setMicrophoneMuted:muted.boolValue];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1922,6 +2005,9 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 }
 
 - (BOOL)hasOpenPeerConnection {
+  // Closed connections stay registered until dispose but must not keep the
+  // audio session alive. The flag avoids a blocking signalingState read per
+  // connection on the platform thread.
   for (RTCPeerConnection* peerConnection in self.peerConnections.allValues) {
     if (!peerConnection.closedByPlugin) {
       return YES;
@@ -2024,12 +2110,15 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 - (NSString *)audioTrackIdForVideoTrackId:(NSString *)videoTrackId {
     NSString *audioTrackId = nil;
 
+    // Iterate through all peerConnections
     for (NSString *peerConnectionId in self.peerConnections) {
         RTCPeerConnection *peerConnection = self.peerConnections[peerConnectionId];
 
+        // Iterate through the receivers to find the video track
         for (RTCRtpReceiver *receiver in peerConnection.receivers) {
             RTCMediaStreamTrack *track = [receiver valueForKey:@"track"];
             if ([track.kind isEqualToString:@"video"] && [track.trackId isEqualToString:videoTrackId]) {
+                // Found the video track, now look for the audio track in the same peerConnection
                 for (RTCRtpReceiver *audioReceiver in peerConnection.receivers) {
                     RTCMediaStreamTrack *audioTrack = [audioReceiver valueForKey:@"track"];
                     if ([audioTrack.kind isEqualToString:@"audio"]) {
@@ -2041,6 +2130,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
             }
         }
 
+        // If the audioTrackId is found, break out of the loop
         if (audioTrackId != nil) {
             break;
         }
@@ -2091,6 +2181,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 
   NSArray<NSString*>* urls;
   if ([json[@"url"] isKindOfClass:[NSString class]]) {
+    // TODO: 'url' is non-standard
     urls = @[ json[@"url"] ];
   } else if ([json[@"urls"] isKindOfClass:[NSString class]]) {
     urls = @[ json[@"urls"] ];
@@ -2110,6 +2201,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 - (nonnull RTCConfiguration*)RTCConfiguration:(id)json {
   RTCConfiguration* config = [[RTCConfiguration alloc] init];
 
+  // Enable SNAP (SCTP INIT in SDP), part of WARP.
+  // see https://www.ietf.org/archive/id/draft-hancke-tsvwg-snap-00.html
   if (gWarpEnabled) {
     config.enableSctpSnap = YES;
   }
@@ -2208,6 +2301,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
      config.maxIPv6Networks = [maxIPv6Networks intValue];
   }
 
+  // === below is private api in webrtc ===
   if (json[@"tcpCandidatePolicy"] != nil &&
       [json[@"tcpCandidatePolicy"] isKindOfClass:[NSString class]]) {
     NSString* tcpCandidatePolicy = json[@"tcpCandidatePolicy"];
@@ -2218,6 +2312,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     }
   }
 
+  // candidateNetworkPolicy (private api)
   if (json[@"candidateNetworkPolicy"] != nil &&
       [json[@"candidateNetworkPolicy"] isKindOfClass:[NSString class]]) {
     NSString* candidateNetworkPolicy = json[@"candidateNetworkPolicy"];
@@ -2228,6 +2323,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     }
   }
 
+  // KeyType (private api)
   if (json[@"keyType"] != nil && [json[@"keyType"] isKindOfClass:[NSString class]]) {
     NSString* keyType = json[@"keyType"];
     if ([keyType isEqualToString:@"RSA"]) {
@@ -2237,6 +2333,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     }
   }
 
+  // continualGatheringPolicy (private api)
   if (json[@"continualGatheringPolicy"] != nil &&
       [json[@"continualGatheringPolicy"] isKindOfClass:[NSString class]]) {
     NSString* continualGatheringPolicy = json[@"continualGatheringPolicy"];
@@ -2247,41 +2344,48 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     }
   }
 
+  // audioJitterBufferMaxPackets (private api)
   if (json[@"audioJitterBufferMaxPackets"] != nil &&
       [json[@"audioJitterBufferMaxPackets"] isKindOfClass:[NSNumber class]]) {
     NSNumber* audioJitterBufferMaxPackets = json[@"audioJitterBufferMaxPackets"];
     config.audioJitterBufferMaxPackets = [audioJitterBufferMaxPackets intValue];
   }
 
+  // iceConnectionReceivingTimeout (private api)
   if (json[@"iceConnectionReceivingTimeout"] != nil &&
       [json[@"iceConnectionReceivingTimeout"] isKindOfClass:[NSNumber class]]) {
     NSNumber* iceConnectionReceivingTimeout = json[@"iceConnectionReceivingTimeout"];
     config.iceConnectionReceivingTimeout = [iceConnectionReceivingTimeout intValue];
   }
 
+  // iceBackupCandidatePairPingInterval (private api)
   if (json[@"iceBackupCandidatePairPingInterval"] != nil &&
       [json[@"iceBackupCandidatePairPingInterval"] isKindOfClass:[NSNumber class]]) {
     NSNumber* iceBackupCandidatePairPingInterval = json[@"iceConnectionReceivingTimeout"];
     config.iceBackupCandidatePairPingInterval = [iceBackupCandidatePairPingInterval intValue];
   }
 
+  // audioJitterBufferFastAccelerate (private api)
   if (json[@"audioJitterBufferFastAccelerate"] != nil &&
       [json[@"audioJitterBufferFastAccelerate"] isKindOfClass:[NSNumber class]]) {
     NSNumber* audioJitterBufferFastAccelerate = json[@"audioJitterBufferFastAccelerate"];
     config.audioJitterBufferFastAccelerate = [audioJitterBufferFastAccelerate boolValue];
   }
 
+  // pruneTurnPorts (private api)
   if (json[@"pruneTurnPorts"] != nil && [json[@"pruneTurnPorts"] isKindOfClass:[NSNumber class]]) {
     NSNumber* pruneTurnPorts = json[@"pruneTurnPorts"];
     config.shouldPruneTurnPorts = [pruneTurnPorts boolValue];
   }
 
+  // presumeWritableWhenFullyRelayed (private api)
   if (json[@"presumeWritableWhenFullyRelayed"] != nil &&
       [json[@"presumeWritableWhenFullyRelayed"] isKindOfClass:[NSNumber class]]) {
     NSNumber* presumeWritableWhenFullyRelayed = json[@"presumeWritableWhenFullyRelayed"];
     config.shouldPresumeWritableWhenFullyRelayed = [presumeWritableWhenFullyRelayed boolValue];
   }
 
+  // cryptoOptions (private api)
   if (json[@"cryptoOptions"] != nil &&
       [json[@"cryptoOptions"] isKindOfClass:[NSDictionary class]]) {
     id options = json[@"cryptoOptions"];
@@ -2289,6 +2393,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     BOOL sframeRequireFrameEncryption = NO;
     BOOL srtpEnableEncryptedRtpHeaderExtensions = NO;
     BOOL srtpEnableAes128Sha1_32CryptoCipher = NO;
+    // Defaults from webrtc::CryptoOptions::Srtp: GCM is offered last unless
+    // preferred, and AES128_CM_SHA1_80 (the mandatory-to-implement cipher) is on.
     BOOL srtpPreferGcmCryptoSuites = NO;
     BOOL srtpEnableAes128Sha1_80CryptoCipher = YES;
 
@@ -2398,7 +2504,9 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 
   NSMutableArray* encodings = [NSMutableArray array];
   for (RTCRtpEncodingParameters* encoding in parameters.encodings) {
+    // non-nil values
     NSMutableDictionary* obj = [@{@"active" : @(encoding.isActive)} mutableCopy];
+    // optional values
     if (encoding.rid != nil)
       [obj setObject:encoding.rid forKey:@"rid"];
     if (encoding.minBitrateBps != nil)
@@ -2700,7 +2808,9 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 
 - (RTCRtpParameters*)updateRtpParameters:(RTCRtpParameters*)parameters
                                     with:(NSDictionary*)newParameters {
+  // current encodings
   NSArray<RTCRtpEncodingParameters*>* currentEncodings = parameters.encodings;
+  // new encodings
   NSArray* newEncodings = [newParameters objectForKey:@"encodings"];
 
   NSString *degradationPreference = [newParameters objectForKey:@"degradationPreference"];
@@ -2722,10 +2832,13 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     NSDictionary* newParams = [newEncodings objectAtIndex:i];
     NSString* rid = [newParams objectForKey:@"rid"];
 
+    // update by matching RID
     if ([rid isKindOfClass:[NSString class]] && [rid length] != 0) {
+      // try to find current encoding with same rid
       NSUInteger result =
           [currentEncodings indexOfObjectPassingTest:^BOOL(RTCRtpEncodingParameters* _Nonnull obj,
                                                            NSUInteger idx, BOOL* _Nonnull stop) {
+            // stop if found object with matching rid
             return (*stop = ([rid isEqualToString:obj.rid]));
           }];
 
@@ -2734,11 +2847,13 @@ static void FlutterWebRTCApplyFieldTrials(void) {
       }
     }
 
+    // fall back to update by index
     if (currentParams == nil && i < [currentEncodings count]) {
       currentParams = [currentEncodings objectAtIndex:i];
     }
 
     if (currentParams != nil) {
+      // update values
       NSNumber* active = [newParams objectForKey:@"active"];
       if (active != nil)
         currentParams.isActive = [active boolValue];

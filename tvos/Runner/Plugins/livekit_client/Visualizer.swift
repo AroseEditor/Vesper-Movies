@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of livekit_client 2.13.2: made by tool/tvos/vendor_plugins.py, do not edit.
 /*
  * Copyright 2025 LiveKit
  *
@@ -82,6 +83,7 @@ public class Visualizer: NSObject, RTCAudioRenderer, FlutterStreamHandler {
         let newBands = _processor.process(pcmBuffer: pcmBuffer)
         guard var newBands else { return }
 
+        // If centering is enabled, rearrange the normalized bands
         if isCentered {
             newBands.sort(by: >)
             newBands = centerBands(newBands)
@@ -100,7 +102,9 @@ public class Visualizer: NSObject, RTCAudioRenderer, FlutterStreamHandler {
         }
     }
 
+    // MARK: - Private
 
+    /// Centers the sorted bands by placing higher values in the middle.
     @inline(__always) private func centerBands(_ sortedBands: [Float]) -> [Float] {
         var centeredBands = [Float](repeating: 0, count: sortedBands.count)
         var leftIndex = sortedBands.count / 2
@@ -108,9 +112,11 @@ public class Visualizer: NSObject, RTCAudioRenderer, FlutterStreamHandler {
 
         for (index, value) in sortedBands.enumerated() {
             if index % 2 == 0 {
+                // Place value to the right
                 centeredBands[rightIndex] = value
                 rightIndex += 1
             } else {
+                // Place value to the left
                 leftIndex -= 1
                 centeredBands[leftIndex] = value
             }
@@ -119,12 +125,17 @@ public class Visualizer: NSObject, RTCAudioRenderer, FlutterStreamHandler {
         return centeredBands
     }
 
+    /// Applies an easing function to smooth the transition.
     @inline(__always) private func _smoothTransition(from oldValue: Float, to newValue: Float, factor: Float) -> Float {
+        // Calculate the delta change between the old and new value
         let delta = newValue - oldValue
+        // Apply an ease-in-out cubic easing curve
         let easedFactor = _easeInOutCubic(t: factor)
+        // Calculate and return the smoothed value
         return oldValue + delta * easedFactor
     }
 
+    /// Easing function: ease-in-out cubic
     @inline(__always) private func _easeInOutCubic(t: Float) -> Float {
         t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
     }

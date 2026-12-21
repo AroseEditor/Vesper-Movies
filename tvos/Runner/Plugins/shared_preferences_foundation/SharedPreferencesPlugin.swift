@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of shared_preferences_foundation 2.5.7: made by tool/tvos/vendor_plugins.py, do not edit.
 // Copyright 2013 The Flutter Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
@@ -16,6 +17,7 @@ public class LegacySharedPreferencesPlugin: NSObject, FlutterPlugin, LegacyUserD
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = LegacySharedPreferencesPlugin()
+    // Workaround for https://github.com/flutter/flutter/issues/118103.
     #if os(iOS) || os(tvOS)
       let messenger = registrar.messenger()
     #else
@@ -52,6 +54,8 @@ public class LegacySharedPreferencesPlugin: NSObject, FlutterPlugin, LegacyUserD
     return true
   }
 
+  /// Returns all preferences stored with specified prefix.
+  /// If [allowList] is included, only items included will be returned.
   func getAllPrefs(prefix: String, allowList: [String]?) -> [String: Any] {
     var filteredPrefs: [String: Any] = [:]
 
@@ -71,6 +75,7 @@ public class SharedPreferencesPlugin: NSObject, FlutterPlugin, UserDefaultsApi {
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = SharedPreferencesPlugin()
+    // Workaround for https://github.com/flutter/flutter/issues/118103.
     #if os(iOS) || os(tvOS)
       let messenger = registrar.messenger()
     #else
@@ -139,6 +144,9 @@ public class SharedPreferencesPlugin: NSObject, FlutterPlugin, UserDefaultsApi {
     }
   }
 
+  /// Returns all preferences stored with specified prefix.
+  /// If [allowList] is included, only items included will be returned.
+  /// If no [allowList], returns supported types only.
   static func getAllPrefs(allowList: [String]?, options: SharedPreferencesPigeonOptions) throws
     -> [String: Any]
   {
@@ -146,6 +154,11 @@ public class SharedPreferencesPlugin: NSObject, FlutterPlugin, UserDefaultsApi {
     var compatiblePrefs: [String: Any] = [:]
     let allowSet = allowList.map { Set($0) }
 
+    // Since `getUserDefaults` is initialized with the suite name, it seems redundant to call
+    // `persistentDomain` with the suite name again. However, it is necessary because
+    // `dictionaryRepresentation` returns keys from the global domain.
+    // Also, Apple's docs on `persistentDomain` are incorrect,
+    // see: https://github.com/feedback-assistant/reports/issues/165
     if let appDomain = options.suiteName ?? Bundle.main.bundleIdentifier,
       let prefs = try getUserDefaults(options: options).persistentDomain(forName: appDomain)
     {

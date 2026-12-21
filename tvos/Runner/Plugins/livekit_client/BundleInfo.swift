@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of livekit_client 2.13.2: made by tool/tvos/vendor_plugins.py, do not edit.
 /*
  * Copyright 2025 LiveKit
  *
@@ -16,6 +17,7 @@
 
 import Foundation
 
+/// A property wrapper type that reflects a value from a bundle's info dictionary.
 @propertyWrapper
 struct BundleInfo<Value>: Sendable {
     private let key: String

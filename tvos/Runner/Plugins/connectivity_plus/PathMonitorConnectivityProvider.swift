@@ -1,8 +1,11 @@
+// Vesper Movies Apple TV copy of connectivity_plus 7.3.1: made by tool/tvos/vendor_plugins.py, do not edit.
 import Foundation
 import Network
 
 public class PathMonitorConnectivityProvider: NSObject, ConnectivityProvider {
 
+  // Use a serial queue to ensure that all network updates and monitor events happen 
+  // sequentially, preventing race conditions during deallocation.
   private let queue = DispatchQueue(label: "dev.fluttercommunity.plus.connectivity")
 
   private var pathMonitor: NWPathMonitor?
@@ -10,6 +13,7 @@ public class PathMonitorConnectivityProvider: NSObject, ConnectivityProvider {
   private func connectivityFrom(path: NWPath) -> [ConnectivityType] {
     var types: [ConnectivityType] = []
     
+    // Check for connectivity and append to types array as necessary
     if path.status == .satisfied {
       if path.usesInterfaceType(.wifi) {
         types.append(.wifi)

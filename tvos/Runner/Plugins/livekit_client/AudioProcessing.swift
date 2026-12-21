@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of livekit_client 2.13.2: made by tool/tvos/vendor_plugins.py, do not edit.
 /*
  * Copyright 2025 LiveKit
  *
@@ -20,11 +21,13 @@ import Foundation
 import WebRTC
 
 public struct AudioLevel {
+    /// Linear Scale RMS Value
     public let average: Float
     public let peak: Float
 }
 
 public extension RTCAudioBuffer {
+    /// Convert to AVAudioPCMBuffer Int16 format.
     @objc
     func toAVAudioPCMBuffer() -> AVAudioPCMBuffer? {
         guard let audioFormat = AVAudioFormat(commonFormat: .pcmFormatInt16,
@@ -42,8 +45,10 @@ public extension RTCAudioBuffer {
         for i in 0 ..< channels {
             let sourceBuffer = rawBuffer(forChannel: i)
             let targetBuffer = targetBufferPointer[i]
+            // sourceBuffer is in the format of [Int16] but is stored in 32-bit alignment, we need to pack the Int16 data correctly.
 
             for frame in 0 ..< frames {
+                // Cast and pack the source 32-bit Int16 data into the target 16-bit buffer
                 let clampedValue = max(Float(Int16.min), min(Float(Int16.max), sourceBuffer[frame]))
                 targetBuffer[frame] = Int16(clampedValue)
             }
@@ -54,9 +59,11 @@ public extension RTCAudioBuffer {
 }
 
 public extension AVAudioPCMBuffer {
+    /// Computes Peak and Linear Scale RMS Value (Average) for all channels.
     func audioLevels() -> [AudioLevel] {
         var result: [AudioLevel] = []
         guard let data = floatChannelData else {
+            // Not containing float data
             return result
         }
 
@@ -67,6 +74,7 @@ public extension AVAudioPCMBuffer {
             var rms: Float = 0.0
             vDSP_rmsqv(channelData, stride, &rms, vDSP_Length(frameLength))
 
+            // No conversion to dB, return linear scale values directly
             result.append(AudioLevel(average: rms, peak: max))
         }
 
@@ -75,6 +83,7 @@ public extension AVAudioPCMBuffer {
 }
 
 public extension Sequence where Iterator.Element == AudioLevel {
+    /// Combines all elements into a single audio level by computing the average value of all elements.
     func combine() -> AudioLevel? {
         var count = 0
         let totalSums: (averageSum: Float, peakSum: Float) = reduce((averageSum: 0.0, peakSum: 0.0)) { totals, audioLevel in
@@ -93,6 +102,7 @@ public extension Sequence where Iterator.Element == AudioLevel {
 public class AudioVisualizeProcessor {
     static let bufferSize = 1024
 
+    // MARK: - Public
 
     public let minFrequency: Float
     public let maxFrequency: Float
@@ -102,6 +112,7 @@ public class AudioVisualizeProcessor {
 
     private var bands: [Float]?
 
+    // MARK: - Private
 
     private let ringBuffer = RingBuffer<Float>(size: AudioVisualizeProcessor.bufferSize)
     private let processor: FFTProcessor
@@ -126,11 +137,14 @@ public class AudioVisualizeProcessor {
         guard let pcmBuffer = pcmBuffer.convert(toCommonFormat: .pcmFormatFloat32) else { return nil }
         guard let floatChannelData = pcmBuffer.floatChannelData else { return nil }
 
+        // Get the float array.
         let floats = Array(UnsafeBufferPointer(start: floatChannelData[0], count: Int(pcmBuffer.frameLength)))
         ringBuffer.write(floats)
 
+        // Get full-size buffer if available, otherwise return
         guard let buffer = ringBuffer.read() else { return nil }
 
+        // Process FFT and compute frequency bands
         let fftRes = processor.process(buffer: buffer)
         let bands = fftRes.computeBands(
             minFrequency: minFrequency,
@@ -141,6 +155,7 @@ public class AudioVisualizeProcessor {
 
         let headroom = maxDB - minDB
 
+        // Normalize magnitudes (already in decibels)
         return bands.magnitudes.map { magnitude in
             let adjustedMagnitude = max(0, magnitude + abs(minDB))
             return min(1.0, adjustedMagnitude / headroom)

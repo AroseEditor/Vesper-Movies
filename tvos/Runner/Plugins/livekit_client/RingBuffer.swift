@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of livekit_client 2.13.2: made by tool/tvos/vendor_plugins.py, do not edit.
 /*
  * Copyright 2025 LiveKit
  *
@@ -16,6 +17,7 @@
 
 import Foundation
 
+// Simple ring-buffer used for internal audio processing. Not thread-safe.
 class RingBuffer<T: Numeric> {
     private var _isFull = false
     private var _buffer: [T]
@@ -41,8 +43,9 @@ class RingBuffer<T: Numeric> {
         guard _isFull else { return nil }
 
         if _head == 0 {
-            return _buffer
+            return _buffer // Return the entire buffer if _head is at the start
         } else {
+            // Return the buffer in the correct order
             return Array(_buffer[_head ..< _buffer.count] + _buffer[0 ..< _head])
         }
     }

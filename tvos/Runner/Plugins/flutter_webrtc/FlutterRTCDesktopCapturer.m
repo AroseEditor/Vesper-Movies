@@ -1,5 +1,7 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "FlutterRTCDesktopCapturer.h"
 
+// An Apple TV: no screen sharing.
 @implementation FlutterWebRTCPlugin (DesktopCapturer)
 
 - (void)getDisplayMedia:(NSDictionary*)constraints result:(FlutterResult)result {

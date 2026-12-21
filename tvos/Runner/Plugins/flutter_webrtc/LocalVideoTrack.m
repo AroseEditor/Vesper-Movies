@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "LocalVideoTrack.h"
 
 @implementation LocalVideoTrack {
@@ -26,10 +27,12 @@
   return _track;
 }
 
+/** Register a renderer that will render all frames received on this track. */
 - (void)addRenderer:(id<RTC_OBJC_TYPE(RTCVideoRenderer)>)renderer {
   [_track addRenderer:renderer];
 }
 
+/** Deregister a renderer. */
 - (void)removeRenderer:(id<RTC_OBJC_TYPE(RTCVideoRenderer)>)renderer {
   [_track removeRenderer:renderer];
 }

@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #if TARGET_OS_IPHONE
 #import <Flutter/Flutter.h>
 #elif TARGET_OS_OSX
@@ -11,6 +12,9 @@
 @interface RTCFrameCryptor (Flutter) <FlutterStreamHandler>
 @property(nonatomic, strong, nullable) FlutterEventSink eventSink;
 @property(nonatomic, strong, nullable) FlutterEventChannel* eventChannel;
+// Buffers state-change events fired by the native cryptor before the Dart side
+// has attached its event-channel listener, so they are not lost. Mirrors the
+// Android implementation's eventQueue. Flushed in -onListenWithArguments:.
 @property(nonatomic, strong, nullable) NSMutableArray* eventQueue;
 @end
 

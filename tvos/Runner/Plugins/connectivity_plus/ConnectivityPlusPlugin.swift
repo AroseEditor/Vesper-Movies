@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of connectivity_plus 7.3.1: made by tool/tvos/vendor_plugins.py, do not edit.
 // Copyright 2019 The Chromium Authors. All rights reserved.
 // Use of this source is governed by a BSD-style license that can
 // be found in the LICENSE file.
@@ -76,6 +77,7 @@ public class ConnectivityPlusPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
   ) -> FlutterError? {
     eventSink = events
     connectivityProvider.start()
+    // Update this to handle a list
     connectivityUpdateHandler(connectivityTypes: connectivityProvider.currentConnectivityTypes)
     return nil
   }
@@ -83,6 +85,11 @@ public class ConnectivityPlusPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
   private func connectivityUpdateHandler(connectivityTypes: [ConnectivityType]) {
     DispatchQueue.main.async { [weak self] in
       guard let self = self, let eventSink = self.eventSink else { return }
+      // NWPathMonitor can fire while the app is in the background, after the
+      // FlutterEngine's shell has been torn down. Calling eventSink in that
+      // state triggers an NSAssertion in -[FlutterEngine sendOnChannel:] and
+      // crashes the app with SIGABRT. Skip the emission until the app is
+      // foregrounded again; the next onListen / check call will resync state.
       guard UIApplication.shared.applicationState != .background else { return }
       eventSink(self.statusFrom(connectivityTypes: connectivityTypes))
     }

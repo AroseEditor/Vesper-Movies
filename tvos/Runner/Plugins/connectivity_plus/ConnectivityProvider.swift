@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of connectivity_plus 7.3.1: made by tool/tvos/vendor_plugins.py, do not edit.
 import Foundation
 
 public enum ConnectivityType {

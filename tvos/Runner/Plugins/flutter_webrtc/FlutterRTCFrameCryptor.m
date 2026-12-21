@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "FlutterRTCFrameCryptor.h"
 
 #import <objc/runtime.h>
@@ -41,6 +42,8 @@
 - (FlutterError* _Nullable)onListenWithArguments:(id _Nullable)arguments
                                        eventSink:(nonnull FlutterEventSink)sink {
   self.eventSink = sink;
+  // Flush any state-change events that fired before the Dart listener attached
+  // (e.g. an immediate decryptionFailed), matching the Android eventQueue.
   NSArray* queued;
   @synchronized(self) {
     queued = [self.eventQueue copy];
@@ -337,6 +340,10 @@
   }
   [self.frameCryptors removeObjectForKey:frameCryptorId];
   frameCryptor.enabled = NO;
+  // Tear down so the native cryptor stops delivering state events to a disposed
+  // object and the eventChannel<->frameCryptor retain cycle is broken (the
+  // channel retains its stream handler, the handler retains the channel via the
+  // associated object). Mirrors Android's frameCryptor.dispose().
   frameCryptor.delegate = nil;
   [frameCryptor.eventChannel setStreamHandler:nil];
   frameCryptor.eventChannel = nil;
@@ -633,6 +640,9 @@
 - (void)frameCryptor:(RTC_OBJC_TYPE(RTCFrameCryptor) *)frameCryptor
     didStateChangeWithParticipantId:(NSString*)participantId
                           withState:(RTCFrameCryptorState)stateChanged {
+  // participantId may be an empty/absent value coming from the native layer;
+  // never insert nil into the dictionary literal (that raises
+  // NSInvalidArgumentException and crashes the process).
   NSDictionary* event = @{
     @"event" : @"frameCryptionStateChanged",
     @"participantId" : participantId ?: @"",
@@ -641,6 +651,8 @@
   if (frameCryptor.eventSink) {
     postEvent(frameCryptor.eventSink, event);
   } else {
+    // No Dart listener yet: buffer so a state such as decryptionFailed that
+    // fires right after creation is delivered once -onListen attaches.
     @synchronized(frameCryptor) {
       [frameCryptor.eventQueue addObject:event];
     }

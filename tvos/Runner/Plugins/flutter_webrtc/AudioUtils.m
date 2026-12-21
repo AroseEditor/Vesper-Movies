@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #if TARGET_OS_IPHONE
 #import "AudioUtils.h"
 #import <AVFoundation/AVFoundation.h>
@@ -6,12 +7,19 @@
 
 + (void)ensureAudioSessionWithRecording:(BOOL)recording {
   RTCAudioSession* session = [RTCAudioSession sharedInstance];
+  // we also need to set default WebRTC audio configuration, since it may be activated after
+  // this method is called
   RTCAudioSessionConfiguration* config = [RTCAudioSessionConfiguration webRTCConfiguration];
+  // Hold the configuration lock across the whole check and update, so the
+  // category read and the changes based on it cannot interleave with another
+  // RTCAudioSession user. The lock is not reentrant, so the unlock sits in a
+  // finally block to guarantee it runs on every path out of here.
   [session lockForConfiguration];
   @try {
     NSError* error = nil;
     bool success = true;
     if (recording) {
+      // require audio session to be either PlayAndRecord or MultiRoute
       if (session.category != @"AVAudioSessionCategoryPlayAndRecord" &&
           session.category != @"AVAudioSessionCategoryMultiRoute") {
         config.category = @"AVAudioSessionCategoryPlayAndRecord";

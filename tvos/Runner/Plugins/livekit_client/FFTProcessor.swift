@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of livekit_client 2.13.2: made by tool/tvos/vendor_plugins.py, do not edit.
 /*
  * Copyright 2025 LiveKit
  *
@@ -57,6 +58,7 @@ public class FFTResult {
                     bandMagnitudes[i] = magnitudes[Int(magsStartIdx)]
                 }
 
+                // Compute average frequency
                 let bandwidth = sampleRate.nyquistFrequency / Float(magnitudes.count)
                 bandFrequencies[i] = (bandwidth * Float(magsStartIdx) + bandwidth * Float(magsEndIdx)) / 2
             }
@@ -136,6 +138,7 @@ class FFTProcessor {
                 var magnitudes = [Float](repeating: 0.0, count: Int(bufferHalfSize))
                 vDSP_zvabs(&complexBuffer, 1, &magnitudes, 1, bufferHalfSize)
 
+                // Convert magnitudes to decibels
                 vDSP_vdbcon(magnitudes, 1, &zeroDBReference, &magnitudes, 1, vDSP_Length(magnitudes.count), 1)
 
                 return FFTResult(magnitudes: magnitudes)

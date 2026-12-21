@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "FlutterRTCPeerConnection.h"
 #import <objc/runtime.h>
 #import "AudioUtils.h"
@@ -185,12 +186,16 @@
 - (void)peerConnectionClose:(RTCPeerConnection*)peerConnection {
   [peerConnection close];
 
+  // Clean up peerConnection's streams and tracks
   [peerConnection.remoteStreams removeAllObjects];
   [peerConnection.remoteTracks removeAllObjects];
 
+  // Clean up peerConnection's dataChannels.
   NSMutableDictionary<NSString*, RTCDataChannel*>* dataChannels = peerConnection.dataChannels;
   for (NSString* dataChannelId in dataChannels) {
     dataChannels[dataChannelId].delegate = nil;
+    // There is no need to close the RTCDataChannel because it is owned by the
+    // RTCPeerConnection and the latter will close the former.
   }
   [dataChannels removeAllObjects];
 }
@@ -337,6 +342,17 @@
   return nil;
 }
 
+/**
+ * Parses the constraint keys and values of a specific JavaScript object into
+ * a specific <tt>NSMutableDictionary</tt> in a format suitable for the
+ * initialization of a <tt>RTCMediaConstraints</tt> instance.
+ *
+ * @param src The JavaScript object which defines constraint keys and values and
+ * which is to be parsed into the specified <tt>dst</tt>.
+ * @param dst The <tt>NSMutableDictionary</tt> into which the constraint keys
+ * and values defined by <tt>src</tt> are to be written in a format suitable for
+ * the initialization of a <tt>RTCMediaConstraints</tt> instance.
+ */
 - (void)parseJavaScriptConstraints:(NSDictionary*)src
              intoWebRTCConstraints:(NSMutableDictionary<NSString*, NSString*>*)dst {
   for (id srcKey in src) {
@@ -352,6 +368,15 @@
   }
 }
 
+/**
+ * Parses a JavaScript object into a new <tt>RTCMediaConstraints</tt> instance.
+ *
+ * @param constraints The JavaScript object to parse into a new
+ * <tt>RTCMediaConstraints</tt> instance.
+ * @returns A new <tt>RTCMediaConstraints</tt> instance initialized with the
+ * mandatory and optional constraint keys and values specified by
+ * <tt>constraints</tt>.
+ */
 - (RTCMediaConstraints*)parseMediaConstraints:(NSDictionary*)constraints {
   id mandatory = constraints[@"mandatory"];
   NSMutableDictionary<NSString*, NSString*>* mandatory_ = [NSMutableDictionary new];
@@ -484,6 +509,7 @@
 
 - (void)peerConnection:(RTCPeerConnection*)peerConnection didRemoveStream:(RTCMediaStream*)stream {
   NSArray* keysArray = [peerConnection.remoteStreams allKeysForObject:stream];
+  // We assume there can be only one object for 1 key
   if (keysArray.count > 1) {
     NSLog(@"didRemoveStream - more than one stream entry found for stream instance with id: %@",
           stream.streamId);
@@ -571,6 +597,7 @@
   dataChannel.flutterChannelId = flutterChannelId;
 
   dispatch_async(dispatch_get_main_queue(), ^{
+    // setStreamHandler on main thread
     [eventChannel setStreamHandler:dataChannel];
     FlutterEventSink eventSink = peerConnection.eventSink;
     if (eventSink) {
@@ -584,6 +611,7 @@
   });
 }
 
+/** Called any time the PeerConnectionState changes. */
 - (void)peerConnection:(RTCPeerConnection*)peerConnection
     didChangeConnectionState:(RTCPeerConnectionState)newState {
   FlutterEventSink eventSink = peerConnection.eventSink;
@@ -599,9 +627,11 @@
     didStartReceivingOnTransceiver:(RTCRtpTransceiver*)transceiver {
 }
 
+/** Called when a receiver and its track are created. */
 - (void)peerConnection:(RTCPeerConnection*)peerConnection
         didAddReceiver:(RTCRtpReceiver*)rtpReceiver
                streams:(NSArray<RTCMediaStream*>*)mediaStreams {
+  // For unified-plan
   NSMutableArray* streams = [NSMutableArray array];
   for (RTCMediaStream* stream in mediaStreams) {
     [streams addObject:[self mediaStreamToMap:stream ownerTag:peerConnection.flutterId]];
@@ -637,10 +667,12 @@
   }
 }
 
+/** Called when the receiver and its track are removed. */
 - (void)peerConnection:(RTCPeerConnection*)peerConnection
      didRemoveReceiver:(RTCRtpReceiver*)rtpReceiver {
 }
 
+/** Called when the selected ICE candidate pair is changed. */
 - (void)peerConnection:(RTCPeerConnection*)peerConnection
     didChangeLocalCandidate:(RTCIceCandidate*)local
             remoteCandidate:(RTCIceCandidate*)remote

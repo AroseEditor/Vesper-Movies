@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "FlutterRTCVideoPlatformView.h"
 
 #import <QuartzCore/QuartzCore.h>
@@ -142,6 +143,10 @@
   _lastVideoRotation = rotation;
 
   CATransform3D transform = [self fromFrameRotation:rotation];
+  // CoreAnimation derives the layer's geometry from `frame` through the
+  // active transform, so both must be applied together: updating only the
+  // transform leaves the layer with bounds computed under the old rotation
+  // until the next layout pass.
   void (^applyRotation)(void) = ^{
     self->_videoLayer.transform = transform;
     [self layoutVideoLayer];

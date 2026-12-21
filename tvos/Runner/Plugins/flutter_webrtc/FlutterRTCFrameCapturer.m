@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #if TARGET_OS_IPHONE
 #import <Flutter/Flutter.h>
 #elif TARGET_OS_OSX
@@ -94,6 +95,7 @@
   if (shouldRelease)
     CVPixelBufferRelease(pixelBufferRef);
 
+  // Ensure the parent directory exists before writing the file
   NSString* parentDir = [_path stringByDeletingLastPathComponent];
   NSFileManager* fileManager = [NSFileManager defaultManager];
   if (![fileManager fileExistsAtPath:parentDir]) {
@@ -134,6 +136,7 @@
   const OSType pixelFormat = CVPixelBufferGetPixelFormatType(outputPixelBuffer);
   if (pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
       pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
+    // NV12
     uint8_t* dstY = CVPixelBufferGetBaseAddressOfPlane(outputPixelBuffer, 0);
     const size_t dstYStride = CVPixelBufferGetBytesPerRowOfPlane(outputPixelBuffer, 0);
     uint8_t* dstUV = CVPixelBufferGetBaseAddressOfPlane(outputPixelBuffer, 1);
@@ -156,6 +159,7 @@
     const size_t bytesPerRow = CVPixelBufferGetBytesPerRow(outputPixelBuffer);
 
     if (pixelFormat == kCVPixelFormatType_32BGRA) {
+      // Corresponds to libyuv::FOURCC_ARGB
       [RTCYUVHelper I420ToARGB:i420Buffer.dataY
                     srcStrideY:i420Buffer.strideY
                           srcU:i420Buffer.dataU
@@ -167,6 +171,7 @@
                          width:i420Buffer.width
                         height:i420Buffer.height];
     } else if (pixelFormat == kCVPixelFormatType_32ARGB) {
+      // Corresponds to libyuv::FOURCC_BGRA
       [RTCYUVHelper I420ToBGRA:i420Buffer.dataY
                     srcStrideY:i420Buffer.strideY
                           srcU:i420Buffer.dataU

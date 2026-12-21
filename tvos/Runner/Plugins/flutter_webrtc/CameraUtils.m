@@ -1,5 +1,7 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "CameraUtils.h"
 
+// An Apple TV: no camera controls (a TV in VyseTV never sends video).
 static FlutterError* VyseNoCamera(NSString* code) {
   return [FlutterError errorWithCode:code message:@"Not on Apple TV" details:nil];
 }

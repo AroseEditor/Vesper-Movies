@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "FlutterWebRTCPlugin.h"
 
 #import <WebRTC/RTCMediaStream.h>
@@ -8,6 +9,9 @@
 @interface FlutterRTCVideoRenderer
     : NSObject <FlutterTexture, RTCVideoRenderer, FlutterStreamHandler>
 
+/**
+ * The {@link RTCVideoTrack}, if any, which this instance renders.
+ */
 @property(nonatomic, strong) RTCVideoTrack* videoTrack;
 @property(nonatomic) int64_t textureId;
 @property(nonatomic, weak) id<FlutterTextureRegistry> registry;

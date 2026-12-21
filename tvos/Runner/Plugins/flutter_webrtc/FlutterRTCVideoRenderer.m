@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "FlutterRTCVideoRenderer.h"
 
 #import <AVFoundation/AVFoundation.h>
@@ -42,6 +43,7 @@
     _eventSink = nil;
     _rotation = -1;
     _textureId = [registry registerTexture:self];
+    /*Create Event Channel.*/
     _eventChannel = [FlutterEventChannel
         eventChannelWithName:[NSString stringWithFormat:@"FlutterWebRTC/Texture%lld", _textureId]
              binaryMessenger:messenger];
@@ -136,6 +138,7 @@
   const OSType pixelFormat = CVPixelBufferGetPixelFormatType(outputPixelBuffer);
   if (pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
       pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
+    // NV12
     uint8_t* dstY = CVPixelBufferGetBaseAddressOfPlane(outputPixelBuffer, 0);
     const size_t dstYStride = CVPixelBufferGetBytesPerRowOfPlane(outputPixelBuffer, 0);
     uint8_t* dstUV = CVPixelBufferGetBaseAddressOfPlane(outputPixelBuffer, 1);
@@ -159,6 +162,7 @@
     const size_t bytesPerRow = CVPixelBufferGetBytesPerRow(outputPixelBuffer);
 
     if (pixelFormat == kCVPixelFormatType_32BGRA) {
+      // Corresponds to libyuv::FOURCC_ARGB
 
       [RTCYUVHelper I420ToARGB:i420Buffer.dataY
                     srcStrideY:i420Buffer.strideY
@@ -172,6 +176,7 @@
                         height:i420Buffer.height];
 
     } else if (pixelFormat == kCVPixelFormatType_32ARGB) {
+      // Corresponds to libyuv::FOURCC_BGRA
       [RTCYUVHelper I420ToBGRA:i420Buffer.dataY
                     srcStrideY:i420Buffer.strideY
                           srcU:i420Buffer.dataU
@@ -205,6 +210,9 @@
   }
   os_unfair_lock_unlock(&_lock);
 
+  // Frames arrive on a decoder thread and this block runs later on the main
+  // queue, so the renderer may already have been disposed and freed by the
+  // time it runs. The weak reference is then nil and must not be dereferenced.
   __weak FlutterRTCVideoRenderer* weakSelf = self;
   if (_renderSize.width != frame.width || _renderSize.height != frame.height) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -236,6 +244,7 @@
     _rotation = frame.rotation;
   }
 
+  // Notify Flutter once the first frame has been rendered.
   if (!_isFirstFrameRendered) {
     dispatch_async(dispatch_get_main_queue(), ^{
       FlutterRTCVideoRenderer* strongSelf = weakSelf;
@@ -250,6 +259,11 @@
   }
 }
 
+/**
+ * Sets the size of the video frame to render.
+ *
+ * @param size The size of the video frame to render.
+ */
 - (void)setSize:(CGSize)size {
   os_unfair_lock_lock(&_lock);
   if (size.width != _frameSize.width || size.height != _frameSize.height) {

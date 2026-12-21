@@ -1,3 +1,4 @@
+// Vesper Movies Apple TV copy of flutter_webrtc 1.6.3: made by tool/tvos/vendor_plugins.py, do not edit.
 #import "FlutterRTCDataChannel.h"
 #import <WebRTC/RTCDataChannelConfiguration.h>
 #import <objc/runtime.h>
@@ -178,6 +179,7 @@
 
 #pragma mark - RTCDataChannelDelegate methods
 
+// Called when the data channel state has changed.
 - (void)dataChannelDidChangeState:(RTCDataChannel*)channel {
   [self sendEvent:@{
     @"event" : @"dataChannelStateChanged",
@@ -187,6 +189,7 @@
       withChannel:channel];
 }
 
+// Called when a data buffer was successfully received.
 - (void)dataChannel:(RTCDataChannel*)channel didReceiveMessageWithBuffer:(RTCDataBuffer*)buffer {
   NSString* type;
   id data;
