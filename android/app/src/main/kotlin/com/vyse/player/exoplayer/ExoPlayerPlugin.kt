@@ -1,0 +1,1540 @@
+package com.vyse.player.exoplayer
+
+import android.app.Activity
+import android.os.SystemClock
+import android.util.Log
+import com.vyse.libass.media.AssHandler
+import com.vyse.player.mpv.MpvPlayerCore
+import com.vyse.player.mpv.completeMpvPropertyNotInitialized
+import com.vyse.player.mpv.completeMpvPropertyResult
+import com.vyse.player.shared.MpvContentUriResolver
+import com.vyse.player.shared.PlayerChannelBinding
+import com.vyse.player.shared.PlayerDebugLog
+import com.vyse.player.shared.PlayerDelegate
+import com.vyse.player.shared.ResolvedMpvUri
+import com.vyse.player.shared.SurfacePlayerCore
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+
+class ExoPlayerPlugin :
+  FlutterPlugin,
+  MethodChannel.MethodCallHandler,
+  EventChannel.StreamHandler,
+  ActivityAware,
+  ExoPlayerDelegate {
+
+  companion object {
+    private const val TAG = "ExoPlayerPlugin"
+    private const val MPV_FALLBACK_INIT_TIMEOUT_MS = 10_000L
+    private const val MPV_OPEN_TIMEOUT_MS = 10_000L
+    private const val METHOD_CHANNEL = "vyse/exo_player"
+  }
+
+  private val channels = PlayerChannelBinding(METHOD_CHANNEL, this, this, TAG)
+  private val mainHandler get() = channels.mainHandler
+  private fun runOnMain(block: () -> Unit) = channels.runOnMain(block)
+  private var playerCore: ExoPlayerCore? = null
+
+  private var coreInstanceId: Long? = null
+  private var mpvCore: MpvPlayerCore? = null
+  private var usingMpvFallback: Boolean = false
+
+  @Volatile
+  private var allowMpvFallback: Boolean = true
+  private var fallbackInProgress: Boolean = false
+  private var backendSwitchPending: Boolean = false
+  private var activity: Activity? = null
+  private var activityBinding: ActivityPluginBinding? = null
+
+  private val activeSurfaceCore: SurfacePlayerCore?
+    get() = if (usingMpvFallback) mpvCore else playerCore
+
+  private data class ObservedProperty(val id: Int, val format: String)
+  private class MediaOpenRequest(
+    val mediaGeneration: Int,
+    val uri: String,
+    val headers: Map<String, String>?,
+    val startPositionMs: Long,
+    val hasStartPosition: Boolean,
+    var autoPlay: Boolean,
+    val isLive: Boolean,
+    val externalSubtitles: List<Map<String, Any?>>?,
+    val contentFrameRate: Float,
+    private val result: MethodChannel.Result?
+  ) {
+    private val completed = AtomicBoolean(false)
+
+    fun success() {
+      if (completed.compareAndSet(false, true)) result?.success(null)
+    }
+
+    fun error(code: String, message: String) {
+      if (completed.compareAndSet(false, true)) result?.error(code, message, null)
+    }
+  }
+
+  private sealed class PendingMpvSignal {
+    data class Property(val id: Int, val value: Any?) : PendingMpvSignal()
+    data class Event(val name: String, val data: Map<String, Any>?) : PendingMpvSignal()
+  }
+
+  private data class MpvSignalGate(
+    val core: MpvPlayerCore,
+    val mediaGeneration: Int,
+    val signals: MutableList<PendingMpvSignal> = mutableListOf()
+  )
+
+  private inner class MpvDelegate(private val core: MpvPlayerCore) : PlayerDelegate {
+    override fun onPropertyChange(name: String, value: Any?) {
+      runOnMain { forwardMpvProperty(core, name, value) }
+    }
+
+    override fun onEvent(name: String, data: Map<String, Any>?) {
+      val snapshot = data?.toMap()
+      runOnMain { forwardMpvEvent(core, name, snapshot) }
+    }
+  }
+
+  private val observedProperties = LinkedHashMap<String, ObservedProperty>()
+
+  private var sessionGeneration = 0
+  private var mediaGeneration = 0
+  private val pendingInitResults = mutableListOf<MethodChannel.Result>()
+  private var isInitializing = false
+  private var fallbackMediaGeneration: Int? = null
+  private var terminalEventGeneration: Int? = null
+  private var pendingOpen: MediaOpenRequest? = null
+  private var inFlightOpen: MediaOpenRequest? = null
+  private var mpvForwardGeneration: Int? = null
+  private var mpvSignalGate: MpvSignalGate? = null
+  private var mpvCoreNeedsReplacement = false
+  internal var createMpvCore: (Activity) -> MpvPlayerCore =
+    { MpvPlayerCore(it, hardwareDecoding = fallbackHardwareDecoding()) }
+  internal var initializeMpvCore: (MpvPlayerCore, (Boolean) -> Unit) -> Unit = { core, onInitialized ->
+    core.initialize(onInitialized)
+  }
+  internal var resolveMpvUri: (String, Activity, (ResolvedMpvUri) -> Unit) -> Unit = { uri, act, onResolved ->
+    MpvContentUriResolver.resolve(uri, act.contentResolver, mainHandler, onResolved)
+  }
+  private var debugLoggingEnabled: Boolean = false
+
+  private val pendingMpvProperties = LinkedHashMap<String, String>()
+
+  private var audioPassthroughRequested = false
+
+  private var dvConversionMode = "auto"
+  private var currentExternalSubtitles: List<Map<String, Any?>>? = null
+
+
+  override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    channels.attach(binding)
+  }
+
+  override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    teardownSession(clearActivity = true)
+    channels.detach()
+  }
+
+  private fun completePendingInits(success: Boolean) {
+    val waiting = synchronized(pendingInitResults) {
+      isInitializing = false
+      val copy = pendingInitResults.toList()
+      pendingInitResults.clear()
+      copy
+    }
+    waiting.forEach { it.success(success) }
+  }
+
+  private fun failPendingInits(code: String, message: String?) {
+    val waiting = synchronized(pendingInitResults) {
+      isInitializing = false
+      val copy = pendingInitResults.toList()
+      pendingInitResults.clear()
+      copy
+    }
+    waiting.forEach { it.error(code, message, null) }
+  }
+
+  private fun teardownSession(clearActivity: Boolean) {
+    ++sessionGeneration
+    ++mediaGeneration
+    completePendingInits(false)
+    val exoCore = playerCore
+    val fallbackCore = mpvCore
+    playerCore = null
+    coreInstanceId = null
+    mpvCore = null
+    usingMpvFallback = false
+    fallbackInProgress = false
+    backendSwitchPending = false
+    mpvForwardGeneration = null
+    mpvSignalGate = null
+    mpvCoreNeedsReplacement = false
+    fallbackMediaGeneration = null
+    terminalEventGeneration = null
+    pendingOpen?.error("NOT_INITIALIZED", "Player session ended before media could open")
+    pendingOpen = null
+    inFlightOpen?.error("NOT_INITIALIZED", "Player session ended before media could open")
+    inFlightOpen = null
+    currentExternalSubtitles = null
+    pendingMpvProperties.clear()
+    audioPassthroughRequested = false
+    dvConversionMode = "auto"
+    if (clearActivity) {
+      activity = null
+      activityBinding = null
+    }
+    exoCore?.dispose()
+    fallbackCore?.dispose(preserveDisplayMode = true)
+  }
+
+
+  override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+    activity = binding.activity
+    activityBinding = binding
+    Log.d(TAG, "Attached to activity")
+  }
+
+  override fun onDetachedFromActivity() {
+    teardownSession(clearActivity = true)
+    Log.d(TAG, "Detached from activity")
+  }
+
+  override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+    activity = binding.activity
+    activityBinding = binding
+    Log.d(TAG, "Reattached to activity for config changes")
+  }
+
+  override fun onDetachedFromActivityForConfigChanges() {
+    teardownSession(clearActivity = true)
+    Log.d(TAG, "Detached from activity for config changes")
+  }
+
+
+  override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+    channels.listen(events)
+  }
+
+  override fun onCancel(arguments: Any?) {
+    channels.cancel()
+  }
+
+
+  override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+    when (call.method) {
+      "initialize" -> handleInitialize(call, result)
+      "dispose" -> handleDispose(call, result)
+      "open" -> handleOpen(call, result)
+      "play" -> handlePlay(result)
+      "pause" -> handlePause(result)
+      "stop" -> handleStop(result)
+      "seek" -> handleSeek(call, result)
+      "setVolume" -> handleSetVolume(call, result)
+      "setRate" -> handleSetRate(call, result)
+      "selectAudioTrack" -> handleSelectAudioTrack(call, result)
+      "selectSubtitleTrack" -> handleSelectSubtitleTrack(call, result)
+      "addSubtitleTrack" -> handleAddSubtitleTrack(call, result)
+      "setVisible" -> handleSetVisible(call, result)
+      "updateFrame" -> handleUpdateFrame(result)
+      "setVideoFrameRate" -> handleSetVideoFrameRate(call, result)
+      "clearVideoFrameRate" -> handleClearVideoFrameRate(result)
+      "requestAudioFocus" -> handleRequestAudioFocus(result)
+      "abandonAudioFocus" -> handleAbandonAudioFocus(result)
+      "isInitialized" -> result.success(
+        if (usingMpvFallback) {
+          mpvCore?.isInitialized ?: false
+        } else {
+          playerCore?.isInitialized ?: false
+        }
+      )
+      "getStats" -> handleGetStats(result)
+      "getPlayerType" -> result.success(if (usingMpvFallback) "mpv" else "exoplayer")
+      "setAllowMpvFallback" -> {
+        allowMpvFallback = call.argument<Boolean>("allow") ?: true
+        result.success(null)
+      }
+      "setVideoDecoding" -> {
+        SoftwareVideo.mode = call.argument<String>("mode") ?: SoftwareVideo.AUTO
+        result.success(null)
+      }
+      "setEncryptedDns" -> {
+        EncryptedDns.url = call.argument<String>("url") ?: ""
+        result.success(null)
+      }
+      "setSubtitleStyle" -> handleSetSubtitleStyle(call, result)
+      "setBoxFitMode" -> handleSetBoxFitMode(call, result)
+      "setVideoZoom" -> handleSetVideoZoom(call, result)
+      "setDvConversionMode" -> handleSetDvConversionMode(call, result)
+      "setAudioNormalization" -> handleSetAudioNormalization(call, result)
+      "setAudioPassthrough" -> handleSetAudioPassthrough(call, result)
+      "setAudioDownmix" -> handleSetAudioDownmix(call, result)
+      "observeProperty" -> handleObserveProperty(call, result)
+      "setMpvProperty" -> handleSetMpvProperty(call, result)
+      "setLogLevel" -> {
+        val level = call.argument<String>("level") ?: "warn"
+        debugLoggingEnabled = PlayerDebugLog.isVerbose(level)
+        PlayerDebugLog.enabled = debugLoggingEnabled
+        playerCore?.debugLoggingEnabled = debugLoggingEnabled
+        result.success(null)
+      }
+      "triggerFallback" -> {
+        playerCore?.triggerFallback()
+        result.success(null)
+      }
+      else -> result.notImplemented()
+    }
+  }
+
+  private fun handleInitialize(call: MethodCall, result: MethodChannel.Result) {
+    val currentActivity = activity
+    if (currentActivity == null) {
+      result.error("NO_ACTIVITY", "Activity not available", null)
+      return
+    }
+
+    if (playerCore?.isInitialized == true || mpvCore?.isInitialized == true || fallbackInProgress) {
+      call.argument<Number>("instanceId")?.toLong()?.let { coreInstanceId = it }
+      Log.d(TAG, "Already initialized or switching backend")
+      result.success(true)
+      return
+    }
+
+    val startedThisCall = synchronized(pendingInitResults) {
+      pendingInitResults += result
+      if (isInitializing) {
+        false
+      } else {
+        isInitializing = true
+        true
+      }
+    }
+    if (!startedThisCall) {
+      Log.d(TAG, "Init already in flight, queuing caller")
+      return
+    }
+
+    val requestGeneration = sessionGeneration
+    val tunnelingEnabled = call.argument<Boolean>("tunnelingEnabled") ?: false
+    dvConversionMode = call.argument<String>("dvConversionMode") ?: "auto"
+    val audioPassthroughEnabled = call.argument<Boolean>("audioPassthroughEnabled") ?: false
+    val assVideoLatencyFrames = call.argument<Int>("assVideoLatencyFrames") ?: 0
+    val subtitleRenderScale = call.argument<Double>("subtitleRenderScale")?.toFloat() ?: 1.0f
+    val bufferTier = call.argument<String>("bufferTier") ?: "auto"
+    audioPassthroughRequested = audioPassthroughEnabled
+    AssHandler.setRenderScale(subtitleRenderScale)
+
+    currentActivity.runOnUiThread {
+      if (requestGeneration != sessionGeneration || activity !== currentActivity) {
+        completePendingInits(false)
+        return@runOnUiThread
+      }
+      ++sessionGeneration
+
+      if (mpvCore != null || fallbackInProgress) {
+        mpvCore?.dispose(preserveDisplayMode = true)
+        mpvCore = null
+        usingMpvFallback = false
+        fallbackInProgress = false
+      }
+
+      playerCore?.let { stale ->
+        playerCore = null
+        stale.dispose()
+      }
+
+      try {
+        val core = ExoPlayerCore(currentActivity).apply {
+          delegate = this@ExoPlayerPlugin
+          this.debugLoggingEnabled = this@ExoPlayerPlugin.debugLoggingEnabled
+        }
+        playerCore = core
+        coreInstanceId = call.argument<Number>("instanceId")?.toLong()
+        val success = core.initialize(
+          tunnelingEnabled = tunnelingEnabled,
+          audioPassthroughEnabled = audioPassthroughEnabled,
+          bufferTier = bufferTier
+        )
+        if (!success) {
+          if (playerCore === core) playerCore = null
+          completePendingInits(false)
+          return@runOnUiThread
+        }
+        if (core.setDebugDvConversionMode(dvConversionMode) != true) {
+          Log.w(TAG, "Invalid DV conversion mode during initialize: $dvConversionMode")
+        }
+        core.seedAssVideoLatencyFrames(assVideoLatencyFrames)
+        core.setNetworkPatience(pendingMpvProperties["network-timeout"])
+        core.setVisible(false)
+
+        Log.d(TAG, "Initialized: true")
+        completePendingInits(true)
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to initialize: ${e.message}", e)
+        playerCore?.dispose()
+        playerCore = null
+        failPendingInits("INIT_FAILED", e.message)
+      }
+    }
+  }
+
+  private fun handleDispose(call: MethodCall, result: MethodChannel.Result) {
+    val token = call.argument<Number>("instanceId")?.toLong()
+    runOnMain {
+      val owner = coreInstanceId
+      if ((playerCore != null || mpvCore != null) && token != null && owner != null && token != owner) {
+        Log.d(TAG, "Ignoring stale dispose (token=$token, core owner=$owner)")
+        result.success(null)
+        return@runOnMain
+      }
+      teardownSession(clearActivity = false)
+      Log.d(TAG, "Disposed")
+      result.success(null)
+    }
+  }
+
+  @Suppress("UNCHECKED_CAST")
+  private fun handleOpen(call: MethodCall, result: MethodChannel.Result) {
+    val uri = call.argument<String>("uri")
+    val headers = call.argument<Map<String, String>>("headers")
+    val startPositionMs = call.argument<Number>("startPositionMs")?.toLong() ?: 0L
+    val hasStartPosition = call.argument<Boolean>("hasStartPosition") ?: (startPositionMs > 0L)
+    val autoPlay = call.argument<Boolean>("autoPlay") ?: true
+    val isLive = call.argument<Boolean>("isLive") ?: false
+    val externalSubtitles = call.argument<List<Map<String, Any?>>>("externalSubtitles")
+    val contentFrameRate = call.argument<Number>("contentFrameRate")?.toFloat() ?: -1f
+    val lowerQuality = call.argument<Boolean>("lowerQuality") ?: false
+
+    if (uri == null) {
+      result.error("INVALID_ARGS", "Missing 'uri'", null)
+      return
+    }
+    val currentActivity = activity
+    if (currentActivity == null) {
+      result.error("NO_ACTIVITY", "Activity not available", null)
+      return
+    }
+
+    val request = MediaOpenRequest(
+      mediaGeneration = ++mediaGeneration,
+      uri = uri,
+      headers = headers,
+      startPositionMs = startPositionMs,
+      hasStartPosition = hasStartPosition,
+      autoPlay = autoPlay,
+      isLive = isLive,
+      externalSubtitles = externalSubtitles?.map { it.toMap() },
+      contentFrameRate = contentFrameRate,
+      result = result
+    )
+    terminalEventGeneration = null
+    currentExternalSubtitles = request.externalSubtitles
+    openedAtMs = SystemClock.elapsedRealtime()
+
+    if (fallbackInProgress) {
+      pendingOpen?.let(::completeSupersededOpen)
+      pendingOpen = request
+      Log.i(TAG, "Queued media generation ${request.mediaGeneration} until MPV fallback is ready")
+      return
+    }
+
+    if (usingMpvFallback) {
+      val core = mpvCore
+      if (core?.isInitialized != true) {
+        request.error("NOT_INITIALIZED", "Compatible player is not initialized")
+        return
+      }
+      val activeOpen = inFlightOpen
+      if (activeOpen != null) {
+        completeSupersededOpen(activeOpen)
+        mpvCoreNeedsReplacement = true
+        pendingOpen?.let(::completeSupersededOpen)
+        pendingOpen = request
+        Log.i(TAG, "Queued media generation ${request.mediaGeneration} behind the active MPV open")
+        return
+      }
+      pendingOpen?.let(::completeSupersededOpen)
+      if (mpvCoreNeedsReplacement) {
+        pendingOpen = request
+        dispatchPendingMpvOpen(core, currentActivity, sessionGeneration)
+      } else {
+        pendingOpen = null
+        dispatchMpvOpen(request, core, currentActivity, sessionGeneration)
+      }
+      return
+    }
+
+    currentActivity.runOnUiThread {
+      if (request.mediaGeneration != mediaGeneration) {
+        completeSupersededOpen(request)
+        return@runOnUiThread
+      }
+      if (activity !== currentActivity) {
+        request.error("NO_ACTIVITY", "Activity is no longer available")
+        return@runOnUiThread
+      }
+      val core = playerCore
+      if (core?.isInitialized != true) {
+        request.error("NOT_INITIALIZED", "ExoPlayer is not initialized")
+        return@runOnUiThread
+      }
+      core.open(
+        uri = uri,
+        headers = headers,
+        startPositionMs = startPositionMs,
+        autoPlay = autoPlay,
+        mediaGeneration = request.mediaGeneration,
+        isLive = isLive,
+        externalSubtitleList = request.externalSubtitles,
+        contentFrameRate = request.contentFrameRate,
+        lowerQualityAvailable = lowerQuality
+      )
+      request.success()
+    }
+  }
+
+  private fun loadMpvMedia(
+    core: MpvPlayerCore,
+    uri: String,
+    headers: Map<String, String>?,
+    startPositionMs: Long,
+    hasStartPosition: Boolean,
+    autoPlay: Boolean,
+    externalSubtitles: List<Map<String, Any?>>?,
+    onComplete: (Boolean) -> Unit
+  ) {
+    val startSeconds = startPositionMs / 1000.0
+    val options = mutableListOf<String>()
+    options.add(if (hasStartPosition && startPositionMs > 0L) "start=$startSeconds" else "start=none")
+    options.add(if (autoPlay) "pause=no" else "pause=yes")
+    options.add("sid=no")
+    options.add("secondary-sid=no")
+    appendExternalSubtitleOptions(options, externalSubtitles)
+    appendHttpHeaderOptions(options, headers)
+    if (uri.startsWith("http://127.0.0.1:") && uri.contains("/hls/")) options.add("demuxer-lavf-o-append=seg_max_retry=3")
+    val optionsStr = options.joinToString(",")
+    core.command(arrayOf("loadfile", uri, "replace", "-1", optionsStr), onComplete)
+  }
+
+  private fun completeSupersededOpen(request: MediaOpenRequest) {
+    request.error("OPEN_SUPERSEDED", "A newer media open replaced this request")
+  }
+
+  private fun forwardMpvProperty(core: MpvPlayerCore, name: String, value: Any?) {
+    if (mpvCore !== core || !usingMpvFallback) return
+    val propId = observedProperties[name]?.id ?: return
+    val gate = mpvSignalGate
+    if (gate != null) {
+      if (gate.core === core && gate.mediaGeneration == mediaGeneration) {
+        gate.signals.add(PendingMpvSignal.Property(propId, value))
+      }
+      return
+    }
+    if (mpvForwardGeneration == mediaGeneration) channels.emitProperty(propId, value)
+  }
+
+  private fun forwardMpvEvent(core: MpvPlayerCore, name: String, data: Map<String, Any>?) {
+    if (mpvCore !== core || !usingMpvFallback) return
+    val gate = mpvSignalGate
+    if (gate != null) {
+      if (gate.core === core && gate.mediaGeneration == mediaGeneration) {
+        gate.signals.add(PendingMpvSignal.Event(name, data))
+      }
+      return
+    }
+    if (mpvForwardGeneration == mediaGeneration) channels.emitEvent(name, data)
+  }
+
+  private fun flushMpvSignals(core: MpvPlayerCore, request: MediaOpenRequest) {
+    val gate = mpvSignalGate ?: return
+    if (gate.core !== core || gate.mediaGeneration != request.mediaGeneration) return
+    mpvSignalGate = null
+    for (signal in gate.signals) {
+      when (signal) {
+        is PendingMpvSignal.Property -> channels.emitProperty(signal.id, signal.value)
+        is PendingMpvSignal.Event -> channels.emitEvent(signal.name, signal.data)
+      }
+    }
+  }
+
+  private fun discardMpvSignals(core: MpvPlayerCore, request: MediaOpenRequest) {
+    val gate = mpvSignalGate ?: return
+    if (gate.core === core && gate.mediaGeneration == request.mediaGeneration) {
+      mpvSignalGate = null
+    }
+  }
+
+  private fun dispatchPendingMpvOpen(core: MpvPlayerCore, act: Activity, generation: Int) {
+    runOnMain {
+      if (inFlightOpen != null) return@runOnMain
+      val next = pendingOpen ?: return@runOnMain
+      pendingOpen = null
+      if (generation != sessionGeneration || activity !== act || !usingMpvFallback || mpvCore !== core) {
+        next.error("NOT_INITIALIZED", "Compatible player is no longer available")
+        return@runOnMain
+      }
+      if (mpvCoreNeedsReplacement) {
+        replaceMpvCoreForOpen(next, core, act, generation)
+      } else {
+        dispatchMpvOpen(next, core, act, generation)
+      }
+    }
+  }
+
+  private fun replaceMpvCoreForOpen(
+    request: MediaOpenRequest,
+    oldCore: MpvPlayerCore,
+    act: Activity,
+    generation: Int
+  ) {
+    fallbackInProgress = true
+    pendingOpen = request
+    mpvForwardGeneration = null
+    mpvSignalGate = null
+    if (mpvCore === oldCore) mpvCore = null
+    oldCore.dispose(preserveDisplayMode = true)
+
+    val replacementCore = try {
+      createMpvCore(act)
+    } catch (error: Exception) {
+      failMpvReplacementInitialization(
+        request.mediaGeneration,
+        null,
+        "Failed to recreate compatible player",
+        error
+      )
+      return
+    }
+    replacementCore.delegate = MpvDelegate(replacementCore)
+    mpvCore = replacementCore
+
+    val settled = AtomicBoolean(false)
+    val timeout = Runnable {
+      if (!settled.compareAndSet(false, true)) return@Runnable
+      failMpvReplacementInitialization(
+        request.mediaGeneration,
+        replacementCore,
+        "Timed out recreating compatible player"
+      )
+    }
+    mainHandler.postDelayed(timeout, MPV_FALLBACK_INIT_TIMEOUT_MS)
+
+    try {
+      initializeMpvCore(replacementCore) { success ->
+        runOnMain {
+          if (!settled.compareAndSet(false, true)) return@runOnMain
+          mainHandler.removeCallbacks(timeout)
+          if (
+            generation != sessionGeneration ||
+            activity !== act ||
+            !usingMpvFallback ||
+            mpvCore !== replacementCore
+          ) {
+            replacementCore.dispose(preserveDisplayMode = true)
+            return@runOnMain
+          }
+          if (!success) {
+            failMpvReplacementInitialization(
+              request.mediaGeneration,
+              replacementCore,
+              "Failed to recreate compatible player"
+            )
+            return@runOnMain
+          }
+
+          fallbackInProgress = false
+          mpvCoreNeedsReplacement = false
+          val next = pendingOpen
+          pendingOpen = null
+          if (next == null) return@runOnMain
+          replacementCore.setPauseIntentForLoad(paused = !next.autoPlay)
+          prepareMpvFallback(replacementCore)
+          dispatchMpvOpen(next, replacementCore, act, generation)
+        }
+      }
+    } catch (error: Exception) {
+      if (settled.compareAndSet(false, true)) {
+        mainHandler.removeCallbacks(timeout)
+        failMpvReplacementInitialization(
+          request.mediaGeneration,
+          replacementCore,
+          "Failed to recreate compatible player",
+          error
+        )
+      }
+    }
+  }
+
+  private fun failMpvReplacementInitialization(
+    mediaGeneration: Int,
+    core: MpvPlayerCore?,
+    logMessage: String,
+    error: Throwable? = null
+  ) {
+    if (error == null) {
+      Log.e(TAG, logMessage)
+    } else {
+      Log.e(TAG, logMessage, error)
+    }
+    if (core != null && mpvCore !== core) return
+
+    fallbackInProgress = false
+    usingMpvFallback = false
+    backendSwitchPending = false
+    mpvCoreNeedsReplacement = false
+    mpvForwardGeneration = null
+    mpvSignalGate = null
+    mpvCore = null
+    core?.dispose(preserveDisplayMode = true)
+    val failed = pendingOpen
+    pendingOpen = null
+    failed?.error("FALLBACK_FAILED", "Compatible player failed to initialize")
+    emitFallbackErrorOnce(failed?.mediaGeneration ?: mediaGeneration, "Compatible player failed to initialize")
+  }
+
+  private fun dispatchMpvOpen(
+    request: MediaOpenRequest,
+    core: MpvPlayerCore,
+    act: Activity,
+    generation: Int
+  ) {
+    inFlightOpen = request
+    val settled = AtomicBoolean(false)
+    val timeout = Runnable {
+      if (!settled.compareAndSet(false, true)) return@Runnable
+      val wasActive = inFlightOpen === request
+      if (wasActive) inFlightOpen = null
+      discardMpvSignals(core, request)
+      if (mpvForwardGeneration == request.mediaGeneration) mpvForwardGeneration = null
+      request.error("OPEN_TIMEOUT", "Timed out opening media with compatible player")
+
+      val fallbackIsCurrent =
+        wasActive &&
+          request.mediaGeneration == mediaGeneration &&
+          generation == sessionGeneration &&
+          activity === act &&
+          usingMpvFallback &&
+          mpvCore === core
+      if (fallbackIsCurrent) {
+        failActiveFallback(request.mediaGeneration, "Timed out opening media with MPV fallback")
+      } else if (generation == sessionGeneration && activity === act && usingMpvFallback && mpvCore === core) {
+        dispatchPendingMpvOpen(core, act, generation)
+      }
+    }
+    mainHandler.postDelayed(timeout, MPV_OPEN_TIMEOUT_MS)
+
+    resolveMpvUri(request.uri, act) { source ->
+      if (settled.get()) {
+        source.closeIfUnused()
+        return@resolveMpvUri
+      }
+      if (generation != sessionGeneration || activity !== act || !usingMpvFallback || mpvCore !== core) {
+        if (!settled.compareAndSet(false, true)) {
+          source.closeIfUnused()
+          return@resolveMpvUri
+        }
+        mainHandler.removeCallbacks(timeout)
+        source.closeIfUnused()
+        if (inFlightOpen === request) inFlightOpen = null
+        request.error("NOT_INITIALIZED", "Compatible player is no longer available")
+        return@resolveMpvUri
+      }
+      if (request.mediaGeneration != mediaGeneration) {
+        if (!settled.compareAndSet(false, true)) {
+          source.closeIfUnused()
+          return@resolveMpvUri
+        }
+        mainHandler.removeCallbacks(timeout)
+        source.closeIfUnused()
+        if (inFlightOpen === request) inFlightOpen = null
+        completeSupersededOpen(request)
+        dispatchPendingMpvOpen(core, act, generation)
+        return@resolveMpvUri
+      }
+
+      core.setPauseIntentForLoad(paused = !request.autoPlay)
+      mpvForwardGeneration = request.mediaGeneration
+      mpvSignalGate = MpvSignalGate(core, request.mediaGeneration)
+      loadMpvMedia(
+        core = core,
+        uri = source.value,
+        headers = request.headers,
+        startPositionMs = request.startPositionMs,
+        hasStartPosition = request.hasStartPosition,
+        autoPlay = request.autoPlay,
+        externalSubtitles = request.externalSubtitles
+      ) { success ->
+        if (!settled.compareAndSet(false, true)) {
+          if (!success) source.closeIfUnused()
+          return@loadMpvMedia
+        }
+        mainHandler.removeCallbacks(timeout)
+        if (inFlightOpen === request) inFlightOpen = null
+
+        if (request.mediaGeneration != mediaGeneration) {
+          if (!success) source.closeIfUnused()
+          discardMpvSignals(core, request)
+          if (mpvForwardGeneration == request.mediaGeneration) mpvForwardGeneration = null
+          completeSupersededOpen(request)
+          dispatchPendingMpvOpen(core, act, generation)
+          return@loadMpvMedia
+        }
+        if (generation != sessionGeneration || activity !== act || !usingMpvFallback || mpvCore !== core) {
+          if (!success) source.closeIfUnused()
+          discardMpvSignals(core, request)
+          if (mpvForwardGeneration == request.mediaGeneration) mpvForwardGeneration = null
+          request.error("NOT_INITIALIZED", "Compatible player is no longer available")
+          return@loadMpvMedia
+        }
+        if (!success) {
+          source.closeIfUnused()
+          discardMpvSignals(core, request)
+          if (mpvForwardGeneration == request.mediaGeneration) mpvForwardGeneration = null
+          request.error("OPEN_FAILED", "Compatible player failed to open media")
+          failActiveFallback(request.mediaGeneration, "Failed to open media with MPV fallback")
+          return@loadMpvMedia
+        }
+
+        if (backendSwitchPending) {
+          backendSwitchPending = false
+          notifyBackendSwitched()
+          Log.i(TAG, "Successfully switched to MPV fallback")
+        }
+        flushMpvSignals(core, request)
+        request.success()
+      }
+    }
+  }
+
+  private fun handleFallbackMpvProperty(
+    name: String,
+    value: String,
+    result: MethodChannel.Result,
+    successValue: Any? = null
+  ) {
+    val currentActivity = activity
+    val core = mpvCore
+    if (currentActivity == null || core?.isInitialized != true) {
+      completeMpvPropertyNotInitialized(result)
+      return
+    }
+    val generation = sessionGeneration
+    currentActivity.runOnUiThread {
+      if (
+        !usingMpvFallback ||
+        generation != sessionGeneration ||
+        activity !== currentActivity ||
+        mpvCore !== core ||
+        !core.isInitialized
+      ) {
+        completeMpvPropertyNotInitialized(result)
+        return@runOnUiThread
+      }
+      pendingMpvProperties[name] = value
+      core.setProperty(name, value) { outcome ->
+        val fallbackIsCurrent =
+          usingMpvFallback &&
+            generation == sessionGeneration &&
+            activity === currentActivity &&
+            mpvCore === core
+        val currentOutcome =
+          if (fallbackIsCurrent || outcome.isFailure) {
+            outcome
+          } else {
+            Result.failure(CancellationException("MPV fallback unavailable"))
+          }
+        completeMpvPropertyResult(result, currentOutcome, successValue)
+      }
+    }
+  }
+
+  private fun handlePlay(result: MethodChannel.Result) {
+    pendingOpen?.autoPlay = true
+    if (usingMpvFallback) {
+      handleFallbackMpvProperty("pause", "no", result)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.play()
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handlePause(result: MethodChannel.Result) {
+    pendingOpen?.autoPlay = false
+    if (usingMpvFallback) {
+      handleFallbackMpvProperty("pause", "yes", result)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.pause()
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleStop(result: MethodChannel.Result) {
+    activity?.runOnUiThread {
+      if (usingMpvFallback) {
+        mpvCore?.command(arrayOf("stop"))
+        mpvCore?.setVisible(false)
+      } else {
+        playerCore?.stop()
+      }
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleSeek(call: MethodCall, result: MethodChannel.Result) {
+    val positionMs = call.argument<Number>("positionMs")?.toLong()
+
+    if (positionMs == null) {
+      result.error("INVALID_ARGS", "Missing 'positionMs'", null)
+      return
+    }
+
+    activity?.runOnUiThread {
+      if (usingMpvFallback) {
+        val positionSeconds = positionMs / 1000.0
+        mpvCore?.command(arrayOf("seek", positionSeconds.toString(), "absolute"))
+      } else {
+        playerCore?.seekTo(positionMs)
+      }
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleSetVolume(call: MethodCall, result: MethodChannel.Result) {
+    val volume = call.argument<Number>("volume")?.toFloat()
+
+    if (volume == null) {
+      result.error("INVALID_ARGS", "Missing 'volume'", null)
+      return
+    }
+
+    if (usingMpvFallback) {
+      handleFallbackMpvProperty("volume", volume.toString(), result)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.setVolume(volume / 100f)
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleSetRate(call: MethodCall, result: MethodChannel.Result) {
+    val rate = call.argument<Number>("rate")?.toFloat()
+
+    if (rate == null) {
+      result.error("INVALID_ARGS", "Missing 'rate'", null)
+      return
+    }
+
+    if (usingMpvFallback) {
+      handleFallbackMpvProperty("speed", rate.toString(), result)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.setPlaybackSpeed(rate)
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleSelectAudioTrack(call: MethodCall, result: MethodChannel.Result) {
+    val trackId = call.argument<String>("trackId")
+
+    if (trackId == null) {
+      result.error("INVALID_ARGS", "Missing 'trackId'", null)
+      return
+    }
+
+    if (usingMpvFallback) {
+      handleFallbackMpvProperty("aid", trackId, result)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.selectAudioTrack(trackId)
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleSelectSubtitleTrack(call: MethodCall, result: MethodChannel.Result) {
+    val trackId = call.argument<String>("trackId")
+
+    if (usingMpvFallback) {
+      handleFallbackMpvProperty("sid", trackId ?: "no", result)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.selectSubtitleTrack(trackId)
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleAddSubtitleTrack(call: MethodCall, result: MethodChannel.Result) {
+    val uri = call.argument<String>("uri")
+    val title = call.argument<String>("title")
+    val language = call.argument<String>("language")
+    val mimeType = call.argument<String>("mimeType")
+    val select = call.argument<Boolean>("select") ?: false
+
+    if (uri == null) {
+      result.error("INVALID_ARGS", "Missing 'uri'", null)
+      return
+    }
+
+    activity?.runOnUiThread {
+      if (usingMpvFallback) {
+        val selectFlag = if (select) "select" else "auto"
+        val core = mpvCore
+        if (core == null) {
+          result.success(null)
+        } else {
+          core.command(arrayOf("sub-add", uri, selectFlag, title ?: "External")) {
+            result.success(null)
+          }
+        }
+      } else {
+        playerCore?.addSubtitleTrack(uri, title, language, mimeType, select)
+        result.success(null)
+      }
+    } ?: result.success(null)
+  }
+
+  private fun handleSetVisible(call: MethodCall, result: MethodChannel.Result) {
+    val visible = call.argument<Boolean>("visible")
+
+    if (visible == null) {
+      result.error("INVALID_ARGS", "Missing 'visible'", null)
+      return
+    }
+
+    activeSurfaceCore?.setVisible(visible)
+    result.success(null)
+  }
+
+  private fun handleUpdateFrame(result: MethodChannel.Result) {
+    activeSurfaceCore?.updateFrame()
+    result.success(null)
+  }
+
+  private fun handleSetVideoFrameRate(call: MethodCall, result: MethodChannel.Result) {
+    val fps = call.argument<Double>("fps")?.toFloat() ?: 0f
+    val duration = call.argument<Number>("duration")?.toLong() ?: 0L
+    val extraDelayMs = call.argument<Number>("extraDelayMs")?.toLong() ?: 0L
+    val videoWidth = call.argument<Number>("videoWidth")?.toInt() ?: 0
+    val videoHeight = call.argument<Number>("videoHeight")?.toInt() ?: 0
+    val matchResolution = call.argument<Boolean>("matchResolution") ?: false
+
+    Log.d(
+      TAG,
+      "setVideoFrameRate: fps=$fps, duration=$duration, extraDelayMs=$extraDelayMs, " +
+        "video=${videoWidth}x$videoHeight, matchResolution=$matchResolution"
+    )
+    val core = activeSurfaceCore
+    if (core == null) {
+      result.success(false)
+      return
+    }
+    core.setVideoFrameRate(fps, duration, extraDelayMs, videoWidth, videoHeight, matchResolution) { switched ->
+      result.success(switched)
+    }
+  }
+
+  private fun handleClearVideoFrameRate(result: MethodChannel.Result) {
+    Log.d(TAG, "clearVideoFrameRate")
+    activeSurfaceCore?.clearVideoFrameRate()
+    result.success(null)
+  }
+
+  private fun handleRequestAudioFocus(result: MethodChannel.Result) {
+    Log.d(TAG, "requestAudioFocus")
+    val granted = activeSurfaceCore?.requestAudioFocus() ?: false
+    result.success(granted)
+  }
+
+  private fun handleAbandonAudioFocus(result: MethodChannel.Result) {
+    Log.d(TAG, "abandonAudioFocus")
+    activeSurfaceCore?.abandonAudioFocus()
+    result.success(null)
+  }
+
+  private fun handleObserveProperty(call: MethodCall, result: MethodChannel.Result) {
+    val name = call.argument<String>("name")
+    val id = call.argument<Int>("id")
+    val format = call.argument<String>("format") ?: "string"
+
+    if (name == null || id == null) {
+      result.error("INVALID_ARGS", "Missing 'name' or 'id'", null)
+      return
+    }
+
+    observedProperties[name] = ObservedProperty(id, format)
+    result.success(null)
+  }
+
+  private fun handleSetSubtitleStyle(call: MethodCall, result: MethodChannel.Result) {
+    val fontSize = call.argument<Number>("fontSize")?.toFloat() ?: 55f
+    val textColor = call.argument<String>("textColor") ?: "#FFFFFF"
+    val borderSize = call.argument<Number>("borderSize")?.toFloat() ?: 3f
+    val borderColor = call.argument<String>("borderColor") ?: "#000000"
+    val bgColor = call.argument<String>("bgColor") ?: "#000000"
+    val bgOpacity = call.argument<Number>("bgOpacity")?.toInt() ?: 0
+    val subtitlePosition = call.argument<Number>("subtitlePosition")?.toInt() ?: 100
+    val bold = call.argument<Boolean>("bold") ?: false
+    val italic = call.argument<Boolean>("italic") ?: false
+    val anchorToScreen = call.argument<Boolean>("anchorToScreen") ?: false
+
+    if (usingMpvFallback) {
+      result.success(null)
+      return
+    }
+
+    playerCore?.setSubtitleStyle(fontSize, textColor, borderSize, borderColor, bgColor, bgOpacity, subtitlePosition, bold, italic, anchorToScreen)
+    result.success(null)
+  }
+
+  private fun handleSetBoxFitMode(call: MethodCall, result: MethodChannel.Result) {
+    val mode = call.argument<Number>("mode")?.toInt()
+    if (mode == null) {
+      result.error("INVALID_ARGS", "Missing 'mode'", null)
+      return
+    }
+    if (usingMpvFallback) {
+      result.success(null)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.setBoxFitMode(mode)
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleSetVideoZoom(call: MethodCall, result: MethodChannel.Result) {
+    val scale = call.argument<Number>("scale")?.toDouble()
+    if (scale == null) {
+      result.error("INVALID_ARGS", "Missing 'scale'", null)
+      return
+    }
+    if (usingMpvFallback) {
+      result.success(null)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.setVideoZoom(scale)
+      result.success(null)
+    } ?: result.success(null)
+  }
+
+  private fun handleSetDvConversionMode(call: MethodCall, result: MethodChannel.Result) {
+    val mode = call.argument<String>("mode")
+    if (mode == null) {
+      result.error("INVALID_ARGS", "Missing 'mode'", null)
+      return
+    }
+    if (usingMpvFallback) {
+      val core = mpvCore
+      if (core == null) {
+        result.success(false)
+        return
+      }
+      dvConversionMode = mode
+      core.setProperty("dv-conversion-mode", mode) { outcome ->
+        completeMpvPropertyResult(result, outcome, successValue = true)
+      }
+      return
+    }
+    activity?.runOnUiThread {
+      val handled = playerCore?.setDebugDvConversionMode(mode) == true
+      if (handled) {
+        dvConversionMode = mode
+        result.success(true)
+      } else {
+        result.error("INVALID_ARGS", "Invalid DV conversion mode: $mode", null)
+      }
+    } ?: result.error("NO_ACTIVITY", "Activity not available", null)
+  }
+
+  private fun handleSetAudioNormalization(call: MethodCall, result: MethodChannel.Result) {
+    val enabled = call.argument<Boolean>("enabled")
+    if (enabled == null) {
+      result.error("INVALID_ARGS", "Missing 'enabled'", null)
+      return
+    }
+    if (usingMpvFallback) {
+      result.success(true)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.setAudioNormalization(enabled)
+      result.success(true)
+    } ?: result.error("NO_ACTIVITY", "Activity not available", null)
+  }
+
+  private fun handleSetAudioDownmix(call: MethodCall, result: MethodChannel.Result) {
+    val enabled = call.argument<Boolean>("enabled")
+    if (enabled == null) {
+      result.error("INVALID_ARGS", "Missing 'enabled'", null)
+      return
+    }
+    val centerBoostDb = call.argument<Int>("centerBoostDb") ?: 0
+    val normalize = call.argument<Boolean>("normalize") ?: true
+    if (usingMpvFallback) {
+      result.success(true)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.setAudioDownmix(enabled, centerBoostDb, normalize)
+      result.success(true)
+    } ?: result.error("NO_ACTIVITY", "Activity not available", null)
+  }
+
+  private fun handleSetAudioPassthrough(call: MethodCall, result: MethodChannel.Result) {
+    val enabled = call.argument<Boolean>("enabled")
+    if (enabled == null) {
+      result.error("INVALID_ARGS", "Missing 'enabled'", null)
+      return
+    }
+    audioPassthroughRequested = enabled
+    val currentActivity = activity
+    if (usingMpvFallback) {
+      val audioSpdif = if (enabled && currentActivity != null) supportedMpvSpdifCodecs(currentActivity) else ""
+      handleFallbackMpvProperty("audio-spdif", audioSpdif, result, true)
+      return
+    }
+    currentActivity?.runOnUiThread {
+      playerCore?.setAudioPassthrough(enabled)
+      result.success(true)
+    } ?: result.error("NO_ACTIVITY", "Activity not available", null)
+  }
+
+  private fun handleSetMpvProperty(call: MethodCall, result: MethodChannel.Result) {
+    val name = call.argument<String>("name")
+    val value = call.argument<String>("value")
+
+    if (name == null || value == null) {
+      result.error("INVALID_ARGS", "Missing 'name' or 'value'", null)
+      return
+    }
+
+    if (usingMpvFallback) {
+      handleFallbackMpvProperty(name, value, result)
+      return
+    }
+
+    when (name) {
+      "audio-delay" -> playerCore?.setAudioDelay(value.toDoubleOrNull() ?: 0.0)
+      "sub-delay" -> playerCore?.setSubtitleDelay(value.toDoubleOrNull() ?: 0.0)
+      "sub-ass-force-margins" -> playerCore?.setAssForceMargins(value == "yes")
+      "force-seekable" -> playerCore?.setForceSeekable(value == "yes")
+      "video-aspect-override" -> playerCore?.setAspectOverride(value)
+      "network-timeout" -> playerCore?.setNetworkPatience(value)
+    }
+
+    pendingMpvProperties[name] = value
+    result.success(null)
+  }
+
+  private fun handleGetStats(result: MethodChannel.Result) {
+    if (usingMpvFallback) {
+      Thread {
+        val stats = try {
+          getMpvStats()
+        } catch (error: Throwable) {
+          Log.w(TAG, "Failed to collect mpv fallback stats", error)
+          mapOf("playerType" to "mpv")
+        }
+        mainHandler.post { result.success(stats) }
+      }.start()
+    } else {
+      activity?.runOnUiThread {
+        val coreStats = playerCore?.getStats() ?: emptyMap()
+        result.success(coreStats + mapOf("playerType" to "exoplayer"))
+      } ?: result.success(mapOf("playerType" to "unknown"))
+    }
+  }
+
+  private fun getMpvStats(): Map<String, Any?> = mpvCore?.getStats() ?: mapOf("playerType" to "mpv")
+
+
+  fun onPipModeChanged(isInPipMode: Boolean) {
+    activity?.runOnUiThread {
+      activeSurfaceCore?.onPipModeChanged(isInPipMode)
+    }
+  }
+
+
+  override fun onPropertyChange(name: String, value: Any?) {
+    val propId = observedProperties[name]?.id ?: return
+    channels.emitProperty(propId, value)
+  }
+
+  override fun onEvent(name: String, data: Map<String, Any>?) {
+    channels.emitEvent(name, data)
+  }
+
+  private var fallbackKind: String = "error"
+  private var fallbackReason: String = ""
+
+  private var fallbackDetail: String = ""
+  private var fallbackAfterMs: Long = 0L
+  private var fallbackStats: Map<String, Any?> = emptyMap()
+  private var openedAtMs: Long = 0L
+
+  private fun notifyBackendSwitched() {
+    channels.emitEvent(
+      "backend-switched",
+      mapOf(
+        "kind" to fallbackKind,
+        "reason" to fallbackReason,
+        "detail" to fallbackDetail,
+        "afterMs" to fallbackAfterMs,
+        "stats" to fallbackStats
+      )
+    )
+  }
+
+  private fun appendExternalSubtitleOptions(
+    options: MutableList<String>,
+    externalSubtitles: List<Map<String, Any?>>?
+  ) {
+    val escapedUris = externalSubtitles.orEmpty()
+      .mapNotNull { it["uri"] as? String }
+      .filter { it.isNotEmpty() }
+      .distinct()
+      .map(::escapeMpvPathListEntry)
+      .toList()
+
+    if (escapedUris.isEmpty()) return
+
+    val pathList = escapedUris.joinToString(":")
+    options.add("sub-files=%${pathList.toByteArray(Charsets.UTF_8).size}%$pathList")
+  }
+
+  private fun escapeMpvPathListEntry(value: String): String = value.replace("\\", "\\\\").replace(":", "\\:")
+
+  private fun appendHttpHeaderOptions(options: MutableList<String>, headers: Map<String, String>?) {
+    if (headers.isNullOrEmpty()) return
+
+    options.add("http-header-fields-clr=")
+    headers.forEach { (key, value) ->
+      val header = "$key: $value"
+      options.add("http-header-fields-append=%${header.toByteArray(Charsets.UTF_8).size}%$header")
+    }
+  }
+
+  private fun fallbackHardwareDecoding(): Boolean = pendingMpvProperties["hwdec"]?.let { it != "no" } ?: true
+
+  private fun prepareMpvFallback(core: MpvPlayerCore) {
+    val pendingProps = pendingMpvProperties.filterKeys { it != "audio-spdif" }.toList()
+    val observedProps = observedProperties.toList()
+
+    core.setProperty("ao", "audiotrack")
+    core.setProperty("dv-conversion-mode", dvConversionMode)
+
+    for ((propName, propValue) in pendingProps) {
+      core.setProperty(propName, propValue) { outcome ->
+        if (outcome.isFailure) {
+          Log.w(TAG, "Failed to replay queued MPV property")
+        }
+      }
+    }
+
+    val audioSpdif = activity
+      ?.takeIf { audioPassthroughRequested }
+      ?.let(::supportedMpvSpdifCodecs)
+      .orEmpty()
+    pendingMpvProperties["audio-spdif"] = audioSpdif
+    core.setProperty("audio-spdif", audioSpdif)
+
+    for ((propName, observed) in observedProps) {
+      core.observeProperty(propName, observed.format) { outcome ->
+        if (outcome.isFailure) Log.w(TAG, "Failed to observe MPV fallback property", outcome.exceptionOrNull())
+      }
+    }
+
+    core.setVisible(true)
+
+    Thread {
+      val peakDetection = core.getProperty("hdr-compute-peak")
+      if (peakDetection == "no") {
+        Log.i(TAG, "No compute shaders — overriding tone-mapping to reinhard")
+        core.setProperty("tone-mapping", "reinhard")
+        core.setProperty("tone-mapping-param", "0.7")
+        core.setProperty("tone-mapping-mode", "luma")
+      }
+    }.start()
+
+    core.requestAudioFocus()
+  }
+
+  private fun emitFallbackErrorOnce(mediaGeneration: Int, message: String) {
+    if (mediaGeneration != this.mediaGeneration || terminalEventGeneration == mediaGeneration) return
+    terminalEventGeneration = mediaGeneration
+    onEvent("end-file", mapOf("reason" to "error", "message" to message))
+  }
+
+  private fun failActiveFallback(fallbackGeneration: Int, logMessage: String, error: Throwable? = null) {
+    if (error == null) {
+      Log.e(TAG, logMessage)
+    } else {
+      Log.e(TAG, logMessage, error)
+    }
+    val core = mpvCore
+    mpvCore = null
+    core?.dispose(preserveDisplayMode = true)
+    usingMpvFallback = false
+    fallbackInProgress = false
+    backendSwitchPending = false
+    mpvForwardGeneration = null
+    mpvCoreNeedsReplacement = false
+    mpvSignalGate = null
+    fallbackMediaGeneration = null
+
+    val pending = pendingOpen
+    pendingOpen = null
+    val inFlight = inFlightOpen
+    inFlightOpen = null
+    val activeGeneration = pending?.mediaGeneration ?: inFlight?.mediaGeneration ?: fallbackGeneration
+    pending?.error("FALLBACK_FAILED", "Compatible player failed to initialize")
+    inFlight?.error("FALLBACK_FAILED", "Compatible player failed to initialize")
+    emitFallbackErrorOnce(activeGeneration, "Compatible player failed to initialize")
+  }
+
+  override fun onFormatUnsupported(
+    mediaGeneration: Int,
+    uri: String,
+    headers: Map<String, String>?,
+    positionMs: Long,
+    playWhenReady: Boolean,
+    errorMessage: String
+  ): Boolean {
+    if (mediaGeneration != this.mediaGeneration) {
+      Log.d(TAG, "Ignoring stale fallback request for media generation $mediaGeneration")
+      return true
+    }
+    if (usingMpvFallback || fallbackInProgress) {
+      Log.w(TAG, "Fallback already active/in-progress, coalescing duplicate request")
+      return true
+    }
+    if (!allowMpvFallback) {
+      Log.i(TAG, "ExoPlayer cannot play this and the hand-over to MPV is off: $errorMessage")
+      return false
+    }
+
+    val currentActivity = activity ?: return false
+    fallbackKind = playerCore?.fallbackKind ?: "error"
+    fallbackReason = errorMessage
+    fallbackDetail = playerCore?.fallbackDetail?.takeIf { it.isNotEmpty() } ?: errorMessage
+    fallbackAfterMs = if (openedAtMs > 0L) SystemClock.elapsedRealtime() - openedAtMs else 0L
+    fallbackStats = playerCore?.reportSnapshot() ?: emptyMap()
+    val fallbackRequest = MediaOpenRequest(
+      mediaGeneration = mediaGeneration,
+      uri = uri,
+      headers = headers,
+      startPositionMs = positionMs,
+      hasStartPosition = positionMs > 0L,
+      autoPlay = playWhenReady,
+      isLive = false,
+      externalSubtitles = currentExternalSubtitles?.map { it.toMap() },
+      contentFrameRate = -1f,
+      result = null
+    )
+    fallbackInProgress = true
+    fallbackMediaGeneration = mediaGeneration
+
+    Log.i(TAG, "ExoPlayer error, switching to MPV fallback at ${positionMs}ms: $errorMessage")
+    if (debugLoggingEnabled) {
+      onEvent(
+        "log-message",
+        mapOf(
+          "prefix" to "fallback",
+          "level" to "warn",
+          "text" to "Switching to MPV at ${positionMs}ms: $errorMessage"
+        )
+      )
+    }
+
+    onPropertyChange("paused-for-cache", true)
+    onPropertyChange("pause", true)
+
+    currentActivity.runOnUiThread {
+      try {
+        playerCore?.dispose()
+        playerCore = null
+        mpvCore?.dispose(preserveDisplayMode = true)
+        mpvCore = null
+        usingMpvFallback = false
+
+        val generation = sessionGeneration
+        mainHandler.post {
+          if (generation != sessionGeneration) return@post
+          val act = activity ?: return@post
+
+          try {
+            val core = createMpvCore(act)
+            core.delegate = MpvDelegate(core)
+            mpvCore = core
+
+            val initializationSettled = AtomicBoolean(false)
+            val timeout = Runnable {
+              if (!initializationSettled.compareAndSet(false, true)) return@Runnable
+              if (generation != sessionGeneration || mpvCore !== core) {
+                if (mpvCore === core) mpvCore = null
+                core.dispose(preserveDisplayMode = true)
+                return@Runnable
+              }
+              failActiveFallback(mediaGeneration, "Timed out initializing MPV fallback")
+            }
+            mainHandler.postDelayed(timeout, MPV_FALLBACK_INIT_TIMEOUT_MS)
+
+            try {
+              initializeMpvCore(core) onInitialized@{ success ->
+                if (!initializationSettled.compareAndSet(false, true)) return@onInitialized
+                mainHandler.removeCallbacks(timeout)
+                if (generation != sessionGeneration || mpvCore !== core) {
+                  if (mpvCore === core) mpvCore = null
+                  core.dispose(preserveDisplayMode = true)
+                  return@onInitialized
+                }
+                if (!success) {
+                  failActiveFallback(mediaGeneration, "Failed to initialize MPV fallback")
+                  return@onInitialized
+                }
+
+                usingMpvFallback = true
+                fallbackInProgress = false
+                fallbackMediaGeneration = null
+                backendSwitchPending = true
+                val request = pendingOpen?.also { pendingOpen = null } ?: fallbackRequest
+                if (request.mediaGeneration != this.mediaGeneration) {
+                  completeSupersededOpen(request)
+                  return@onInitialized
+                }
+                core.setPauseIntentForLoad(paused = !request.autoPlay)
+                prepareMpvFallback(core)
+                dispatchMpvOpen(request, core, act, generation)
+              }
+            } catch (e: Exception) {
+              if (initializationSettled.compareAndSet(false, true)) {
+                mainHandler.removeCallbacks(timeout)
+                failActiveFallback(mediaGeneration, "Failed to initialize MPV fallback", e)
+              }
+            }
+          } catch (e: Exception) {
+            failActiveFallback(mediaGeneration, "Failed to switch to MPV fallback", e)
+          }
+        }
+      } catch (e: Exception) {
+        failActiveFallback(mediaGeneration, "Failed to switch to MPV fallback", e)
+      }
+    }
+
+    return true
+  }
+}

@@ -1,0 +1,1133 @@
+
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: What to build
+        type: choice
+        default: linux
+        options: [all, linux, linux-x64, linux-arm64, macos, ios, android, windows, webos, tvos, tvos-torrent, tvos-start, tizen]
+  push:
+    branches: [main]
+    tags: ['v*']
+
+env:
+  FLUTTER_VERSION: 3.47.1
+
+jobs:
+  plan:
+    name: Choose what to build
+    runs-on: ubuntu-24.04
+    outputs:
+      linux: ${{ steps.pick.outputs.linux }}
+      macos: ${{ steps.pick.outputs.macos }}
+      ios: ${{ steps.pick.outputs.ios }}
+      android: ${{ steps.pick.outputs.android }}
+      windows: ${{ steps.pick.outputs.windows }}
+      webos: ${{ steps.pick.outputs.webos }}
+      tvos: ${{ steps.pick.outputs.tvos }}
+      tvos_torrent: ${{ steps.pick.outputs.tvos_torrent }}
+      tvos_start: ${{ steps.pick.outputs.tvos_start }}
+      tizen: ${{ steps.pick.outputs.tizen }}
+      release: ${{ steps.pick.outputs.release }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          PLATFORM: ${{ inputs.platform }}
+          REF_TYPE: ${{ github.ref_type }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          release=false
+          if [ "$REF_TYPE" = "tag" ]; then
+            pick="all webos tizen tvos"
+            release=true
+          elif [ "$EVENT" = "workflow_dispatch" ]; then
+            pick="$PLATFORM"
+          else
+            pick=$(printf '%s' "$MESSAGE" | grep -oE '\[(all|linux|linux-x64|linux-arm64|macos|ios|android|windows|webos|tvos|tvos-torrent|tvos-start|tizen)\]' | tr -d '[]' | tr '\n' ' ' || true)
+          fi
+          echo "Building: ${pick:-nothing} (release: $release)"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          has() { case " $pick " in *" all "*|*" $1 "*) return 0 ;; esac; return 1; }
+          x64='{"arch":"x64","runner":"ubuntu-24.04","channel":"stable","triplet":"x86_64-linux-gnu","appimage":"x86_64"}'
+          arm64='{"arch":"arm64","runner":"ubuntu-24.04-arm","channel":"master","triplet":"aarch64-linux-gnu","appimage":"aarch64"}'
+          list=""
+          if has linux || has linux-x64; then list="$x64"; fi
+          if has linux || has linux-arm64; then list="${list:+$list,}$arm64"; fi
+          echo "linux=[$list]" >> "$GITHUB_OUTPUT"
+          for p in macos ios android windows; do
+            if has "$p"; then echo "$p=true" >> "$GITHUB_OUTPUT"; else echo "$p=false" >> "$GITHUB_OUTPUT"; fi
+          done
+          case " $pick " in *" webos "*) echo "webos=true" >> "$GITHUB_OUTPUT" ;; *) echo "webos=false" >> "$GITHUB_OUTPUT" ;; esac
+          case " $pick " in *" tvos "*) echo "tvos=true" >> "$GITHUB_OUTPUT" ;; *) echo "tvos=false" >> "$GITHUB_OUTPUT" ;; esac
+          case " $pick " in *" tvos-torrent "*) echo "tvos_torrent=true" >> "$GITHUB_OUTPUT" ;; *) echo "tvos_torrent=false" >> "$GITHUB_OUTPUT" ;; esac
+          case " $pick " in *" tvos "*|*" tvos-start "*) echo "tvos_start=true" >> "$GITHUB_OUTPUT" ;; *) echo "tvos_start=false" >> "$GITHUB_OUTPUT" ;; esac
+          case " $pick " in *" tizen "*) echo "tizen=true" >> "$GITHUB_OUTPUT" ;; *) echo "tizen=false" >> "$GITHUB_OUTPUT" ;; esac
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    needs: plan
+    if: ${{ needs.plan.outputs.linux != '[]' }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.linux) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config zstd libgtk-3-dev liblzma-dev libstdc++-12-dev \
+            libepoxy-dev libegl-dev libgl-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+            libasound2-dev libass-dev libfreetype-dev libfontconfig-dev libfribidi-dev libharfbuzz-dev \
+            libgnutls28-dev libpipewire-0.3-dev libva-dev libvdpau-dev libx11-dev libxext-dev libxrandr-dev \
+            libxss-dev libxpresent-dev libpulse-dev libdbus-1-dev libdrm-dev libgbm-dev liblcms2-dev \
+            libxcursor-dev libxi-dev libevdev-dev libdisplay-info-dev libmujs-dev liblua5.2-dev \
+            libsecret-1-dev libjsoncpp-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good desktop-file-utils file
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ matrix.channel }}
+          cache: true
+
+      - name: Fetch libmpv (mpv-build)
+        run: python3 scripts/fetch_linux_libmpv.py --dest libmpv-prefix
+
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - run: flutter pub get
+
+      - name: Build
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}/libmpv-prefix/lib/pkgconfig:${{ github.workspace }}/libmpv-prefix/lib/${{ matrix.triplet }}/pkgconfig
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          extra=()
+          [ -n "$TMDB_API_KEY" ] && extra+=(--dart-define=TMDB_API_KEY="$TMDB_API_KEY")
+          set +e
+          flutter build linux --release -v "${extra[@]}" > build-linux.log 2>&1
+          status=$?
+          set -e
+          if [ "$status" != 0 ]; then
+            grep -n -E 'error:|undefined reference|relocation |multiple definition|cannot find|FAILED:' build-linux.log | head -n 80 || true
+            tail -n 80 build-linux.log
+            exit "$status"
+          fi
+
+      - name: Bundle libmpv
+        run: |
+          B=build/linux/${{ matrix.arch }}/release/bundle
+          LIBMPV_DIR=$(dirname "$(find libmpv-prefix -name 'libmpv.so' | head -1)")
+          cp -a "$LIBMPV_DIR"/libmpv.so* "$B/lib/"
+          cp -a libmpv-prefix/lib/libshaderc_shared.so* "$B/lib/" 2>/dev/null || true
+          bash linux/packaging/bundle-libs.sh "$B"
+          cp linux/packaging/vesper_movies.sh "$B/vesper_movies.sh"
+          chmod +x "$B/vesper_movies.sh"
+
+      - name: Check the bundle's libraries resolve
+        run: |
+          B=build/linux/${{ matrix.arch }}/release/bundle
+          missing=$(LD_LIBRARY_PATH="$B/lib" ldd "$B/vyse_tv" "$B"/lib/*.so* 2>/dev/null | grep "not found" | sort -u || true)
+          if [ -n "$missing" ]; then
+            echo "$missing"
+            echo "::warning::Some libraries the bundle needs were not found on the build machine (listed above)."
+          else
+            echo "Every library resolves."
+          fi
+
+      - name: Check whisper.cpp is in the app
+        run: |
+          B=build/linux/${{ matrix.arch }}/release/bundle
+          L="$B/lib/libvysetv_llama.so"
+          [ -f "$L" ] || { echo "::error::no lib/libvysetv_llama.so in the bundle"; exit 1; }
+          syms="$(readelf -W --dyn-syms "$L")"
+          for s in vysetv_whisper_open vysetv_whisper_close vysetv_whisper_abort vysetv_whisper_transcribe vysetv_whisper_free vysetv_vad_probs; do
+            grep -q -E "FUNC +GLOBAL +DEFAULT +[0-9]+ $s\$" <<< "$syms" || { echo "::error::$s is not exported by lib/libvysetv_llama.so"; exit 1; }
+          done
+          echo "lib/libvysetv_llama.so exports the bridge's six functions"
+          sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libegl-mesa0 > /dev/null
+          set +e
+          VYSE_SELFTEST=whisper VYSE_SELFTEST_MODEL="$PWD/third_party/whisper.cpp/models/for-tests-ggml-tiny.bin" \
+            timeout 300 xvfb-run -a "$B/vesper_movies.sh" > whisper-selftest.log 2>&1
+          status=$?
+          set -e
+          grep '^VYSE_SELFTEST' whisper-selftest.log || true
+          if [ "$status" != 0 ] || ! grep -q '^VYSE_SELFTEST passed' whisper-selftest.log; then
+            echo "::error::the app's whisper.cpp check failed (exit $status); the last of its output:"
+            tail -n 60 whisper-selftest.log
+            exit 1
+          fi
+
+      - name: Check the torrent engine
+        run: |
+          if [ -s build/linux/${{ matrix.arch }}/release/bundle/lib/torrserver ]; then
+            echo "Torrent engine bundled."
+          else
+            echo "::warning::The torrent engine is not in the bundle (see packages/torrserver_flutter/linux/CMakeLists.txt)."
+          fi
+
+      - name: Make the torrent engine executable
+        run: |
+          if [ -f build/linux/${{ matrix.arch }}/release/bundle/lib/torrserver ]; then
+            chmod 755 build/linux/${{ matrix.arch }}/release/bundle/lib/torrserver
+          fi
+
+      - name: Build the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          bash linux/packaging/fetch-appimage-tools.sh ${{ matrix.arch }} "$RUNNER_TEMP/appimage"
+          VERSION=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml | head -1)
+          export VERSION
+          export APPIMAGETOOL="$RUNNER_TEMP/appimage/appimagetool"
+          export RUNTIME_FILE="$RUNNER_TEMP/appimage/runtime"
+          bash linux/packaging/build-appimage.sh build/linux/${{ matrix.arch }}/release/bundle ${{ matrix.arch }} "$GITHUB_WORKSPACE"
+
+      - name: Pack the bundle
+        run: tar -czf vysetv-linux-${{ matrix.arch }}.tar.gz -C build/linux/${{ matrix.arch }}/release/bundle .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-movies-linux-${{ matrix.arch }}
+          path: vysetv-linux-${{ matrix.arch }}.tar.gz
+          retention-days: 2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-movies-linux-${{ matrix.arch }}-appimage
+          path: Vesper_Movies_${{ matrix.appimage }}.AppImage
+          retention-days: 2
+
+  macos:
+    name: macOS (Intel + Apple silicon)
+    needs: plan
+    if: ${{ needs.plan.outputs.macos == 'true' }}
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter config --enable-swift-package-manager
+      - name: Prepare the torrent engine
+        run: |
+          B=packages/torrserver_flutter/binaries
+          D=packages/torrserver_flutter/macos/bin
+          if [ -f "$B/torrserver-darwin-arm64.tar.gz" ] && [ -f "$B/torrserver-darwin-amd64.tar.gz" ]; then
+            mkdir -p "$D/parts"
+            tar -xzf "$B/torrserver-darwin-arm64.tar.gz" -C "$D/parts"
+            tar -xzf "$B/torrserver-darwin-amd64.tar.gz" -C "$D/parts"
+            lipo -create "$D/parts/torrserver-darwin-arm64" "$D/parts/torrserver-darwin-amd64" -output "$D/torrserver"
+            rm -rf "$D/parts"
+            chmod 755 "$D/torrserver"
+            codesign --force --sign - "$D/torrserver"
+            lipo -info "$D/torrserver"
+          else
+            echo "::warning::No macOS engine archives in $B: the pod's own download is the fallback."
+          fi
+      - name: Prepare the Usenet engine
+        run: |
+          D=packages/vyse_usenet/macos/bin
+          rm -rf "$D" && mkdir -p "$D"
+          unzip -o -q packages/vyse_usenet/binaries/vyse-usenet-darwin-universal.zip -d "$D"
+          chmod 755 "$D/vyse-usenet"
+          codesign --force --sign - "$D/vyse-usenet"
+          lipo -info "$D/vyse-usenet"
+      - name: Build whisper.cpp
+        run: |
+          git submodule update --init --depth 1 third_party/whisper.cpp
+          bash packages/vyse_whisper/tool/build_apple.sh macos packages/vyse_whisper/darwin/VyseWhisper.xcframework
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - run: flutter pub get
+      - name: Resolve Swift packages (MPVKit)
+        run: |
+          flutter build macos --config-only --release
+          xcodebuild -resolvePackageDependencies -workspace macos/Runner.xcworkspace -scheme Runner
+      - name: Build
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          extra=()
+          [ -n "$TMDB_API_KEY" ] && extra+=(--dart-define=TMDB_API_KEY="$TMDB_API_KEY")
+          flutter build macos --release "${extra[@]}"
+      - name: Check whisper.cpp is in the app
+        run: |
+          APP=build/macos/Build/Products/Release/VyseTV.app
+          bash packages/vyse_whisper/tool/check_app.sh "$APP"
+          selftest() {
+            local app="$1" log="$2"; shift 2
+            set +e
+            env VYSE_SELFTEST=whisper "$@" perl -e 'alarm shift; exec @ARGV' 300 "$app/Contents/MacOS/VyseTV" > "$log" 2>&1
+            local status=$?
+            set -e
+            grep '^VYSE_SELFTEST' "$log" || true
+            if [ "$status" != 0 ] || ! grep -q '^VYSE_SELFTEST passed' "$log"; then
+              echo "::error::the app's whisper.cpp check failed (exit $status); the last of its output:"
+              tail -n 60 "$log"
+              return 1
+            fi
+          }
+          mkdir -p build/selftest
+          selftest "$APP" build/selftest/whisper.log
+          rm -rf build/selftest/VyseTV.app
+          cp -R "$APP" build/selftest/
+          codesign --force --sign - build/selftest/VyseTV.app
+          selftest build/selftest/VyseTV.app build/selftest/whisper-model.log \
+            VYSE_SELFTEST_MODEL="$PWD/third_party/whisper.cpp/models/for-tests-ggml-tiny.bin"
+          rm -rf build/selftest/VyseTV.app
+      - name: Check the torrent engine
+        run: |
+          E=$(find build/macos/Build/Products/Release/VyseTV.app -name torrserver -type f -size +1000k | head -1)
+          if [ -n "$E" ]; then
+            echo "Torrent engine bundled: $E"
+            lipo -info "$E"
+          else
+            echo "::warning::The torrent engine is not inside the app (it would be fetched on first use)."
+          fi
+      - name: Check it runs on Intel and Apple silicon
+        run: |
+          APP=build/macos/Build/Products/Release/VyseTV.app
+          MAIN="$APP/Contents/MacOS/VyseTV"
+          archs=$(lipo -archs "$MAIN")
+          echo "VyseTV: $archs"
+          case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::The app is built for '$archs' only, not for both Intel and Apple silicon."; exit 1 ;; esac
+          find "$APP/Contents" -type f \( -name '*.dylib' -o -perm +111 \) | while read -r f; do
+            a=$(lipo -archs "$f" 2>/dev/null) || continue
+            case "$a" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::warning::Built for '$a' only: ${f#"$APP"/}" ;; esac
+          done
+      - name: Make the disk image
+        run: |
+          mkdir -p dmg-staging
+          cp -R build/macos/Build/Products/Release/VyseTV.app dmg-staging/
+          ln -s /Applications dmg-staging/Applications
+          hdiutil create -format ULMO -srcfolder dmg-staging -volname "Vesper Movies" Vesper_Movies_macos.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-movies-macos
+          path: Vesper_Movies_macos.dmg
+          retention-days: 2
+
+  ios:
+    name: iOS (unsigned .ipa, for sideloading)
+    needs: plan
+    if: ${{ needs.plan.outputs.ios == 'true' }}
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter config --enable-swift-package-manager
+      - name: Prepare the engines
+        run: |
+          rm -rf packages/vyse_usenet/ios/VyseUsenet-ios.xcframework
+          unzip -q packages/vyse_usenet/binaries/vyse-usenet-ios-arm64.xcframework.zip -d packages/vyse_usenet/ios/
+          plutil -p packages/vyse_usenet/ios/VyseUsenet-ios.xcframework/Info.plist | grep -E 'LibraryIdentifier|SupportedPlatform'
+          nm -gU packages/vyse_usenet/ios/VyseUsenet-ios.xcframework/ios-arm64/libvyse_usenet.a 2>/dev/null | grep -E ' T _(TorrServer|VyseUsenet)Start$' | sort -u
+      - name: Build whisper.cpp
+        run: |
+          git submodule update --init --depth 1 third_party/whisper.cpp
+          bash packages/vyse_whisper/tool/build_apple.sh ios packages/vyse_whisper/darwin/VyseWhisper.xcframework
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - run: flutter pub get
+      - name: Resolve Swift packages (MPVKit)
+        run: |
+          flutter build ios --config-only --release --no-codesign
+          xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner
+      - name: Build
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          extra=()
+          [ -n "$TMDB_API_KEY" ] && extra+=(--dart-define=TMDB_API_KEY="$TMDB_API_KEY")
+          flutter build ios --release --no-codesign "${extra[@]}"
+      - name: Check the engines
+        run: bash packages/vyse_usenet/tool/one_go_runtime.sh build/ios/iphoneos/Runner.app
+      - name: Check whisper.cpp is in the app
+        run: bash packages/vyse_whisper/tool/check_app.sh build/ios/iphoneos/Runner.app
+      - name: Package an unsigned .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry Vesper_Movies_unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-movies-ios-unsigned
+          path: Vesper_Movies_unsigned.ipa
+          retention-days: 2
+
+  android:
+    name: Android
+    needs: plan
+    if: ${{ needs.plan.outputs.android == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - run: flutter pub get
+      - name: Build
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          extra=()
+          [ -n "$TMDB_API_KEY" ] && extra+=(--dart-define=TMDB_API_KEY="$TMDB_API_KEY")
+          flutter build apk --release --split-per-abi "${extra[@]}"
+      - name: Check whisper.cpp is in the app
+        run: |
+          bad=0
+          for apk in build/app/outputs/flutter-apk/app-*-release.apk; do
+            abi="$(basename "$apk" | sed -E 's/^app-(.*)-release\.apk$/\1/')"
+            rm -f /tmp/llama.so
+            if ! unzip -p "$apk" "lib/$abi/libvysetv_llama.so" > /tmp/llama.so 2>/dev/null || [ ! -s /tmp/llama.so ]; then
+              if [ "$abi" = arm64-v8a ]; then echo "::error::$abi: no libvysetv_llama.so"; bad=1; else echo "::warning::$abi: no libvysetv_llama.so (no Whisper there)"; fi
+              continue
+            fi
+            syms="$(readelf -W --dyn-syms /tmp/llama.so)"
+            missing=""
+            for s in vysetv_whisper_open vysetv_whisper_close vysetv_whisper_abort vysetv_whisper_transcribe vysetv_whisper_free vysetv_vad_probs; do
+              grep -q -E "FUNC +GLOBAL +DEFAULT +[0-9]+ $s\$" <<< "$syms" || missing="$missing $s"
+            done
+            if [ -n "$missing" ]; then
+              echo "::error::$abi: libvysetv_llama.so lacks$missing"; bad=1
+            else
+              echo "$abi: libvysetv_llama.so exports the bridge's six functions ($(( $(stat -c%s /tmp/llama.so) / 1048576 )) MB)"
+            fi
+          done
+          exit "$bad"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-movies-android
+          path: build/app/outputs/flutter-apk/*.apk
+          retention-days: 2
+      - name: Name the APKs for release
+        if: ${{ needs.plan.outputs.release == 'true' }}
+        run: |
+          D=build/app/outputs/flutter-apk
+          cp "$D/app-arm64-v8a-release.apk" Vesper_Movies_Android-arm64.apk
+          cp "$D/app-armeabi-v7a-release.apk" Vesper_Movies_Android-armv7.apk
+          cp "$D/app-x86_64-release.apk" Vesper_Movies_Android-x86_64.apk
+      - uses: actions/upload-artifact@v4
+        if: ${{ needs.plan.outputs.release == 'true' }}
+        with:
+          name: vesper-movies-android-release-files
+          path: |
+            Vesper_Movies_Android-arm64.apk
+            Vesper_Movies_Android-armv7.apk
+            Vesper_Movies_Android-x86_64.apk
+          retention-days: 2
+
+  windows:
+    name: Windows (x64)
+    needs: plan
+    if: ${{ needs.plan.outputs.windows == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Install the patched Windows engine (flutter-plezy)
+        shell: pwsh
+        run: |
+          flutter precache --windows
+          ./windows/tool/install-patched-engine.ps1
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - run: flutter pub get
+      - name: Build
+        shell: pwsh
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          $extra = @()
+          if ($env:TMDB_API_KEY) { $extra += "--dart-define=TMDB_API_KEY=$env:TMDB_API_KEY" }
+          flutter build windows --release @extra
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-movies-windows-x64
+          path: build/windows/x64/runner/Release
+          retention-days: 2
+      - name: Build the installer and the portable zip
+        if: ${{ needs.plan.outputs.release == 'true' }}
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath Vesper_Movies_Windows.zip -Force
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Path
+          if (-not $iscc) {
+            $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) { $iscc = $candidate }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$version" "/O." windows/installer/vesper_movies.iss
+      - uses: actions/upload-artifact@v4
+        if: ${{ needs.plan.outputs.release == 'true' }}
+        with:
+          name: vesper-movies-windows-release-files
+          path: |
+            Vesper_Movies_Windows.zip
+            Vesper_Movies_Setup.exe
+          retention-days: 2
+
+  webos:
+    name: LG webOS
+    needs: plan
+    if: ${{ needs.plan.outputs.webos == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: LG's NDK licence
+        env:
+          LG_NDK_LICENSE: ${{ vars.LG_NDK_LICENSE }}
+        run: |
+          if [ "$LG_NDK_LICENSE" != "accepted" ]; then
+            echo "::error::LG's webOS NDK is under the LG SDK License Agreement. Read it (github.com/lg-flutter-webos/ndk), and if you accept it set the repository variable LG_NDK_LICENSE to: accepted"
+            exit 1
+          fi
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/vyse_webos/voice/go.mod
+          cache: false
+      - name: LG's Flutter SDK, webOS CLI and NDK
+        run: bash tool/webos/setup.sh --accept-lg-ndk-license
+      - name: Sync the app version from pubspec.yaml
+        run: |
+          version=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml | head -1)
+          sed -i "s/\"version\": *\"[^\"]*\"/\"version\": \"$version\"/" webos/meta/appinfo.json
+      - name: Build
+        run: bash tool/webos/build.sh
+      - name: Check the packages against LG firmware
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set +e
+          ls build/webos/*.ipk >/dev/null 2>&1 || { echo "No package to check."; exit 0; }
+          TAG=v20261017-2d5a7b6
+          VER=0.10.0-1
+          mkdir -p /tmp/toolbox
+          for p in ipk-verify fw-symbols; do
+            curl -sfL -o "/tmp/toolbox/$p.deb" "https://github.com/webosbrew/dev-toolbox-cli/releases/download/$TAG/webosbrew-toolbox-${p}_${VER}_amd64.deb" || { echo "::warning::The firmware checker could not be downloaded ($p)."; exit 0; }
+          done
+          sudo apt-get install -yq /tmp/toolbox/*.deb >/dev/null || { echo "::warning::The firmware checker would not install."; exit 0; }
+          worst=0
+          for ipk in build/webos/*.ipk; do
+            echo "## $(basename "$ipk")" >> "$GITHUB_STEP_SUMMARY"
+            webosbrew-ipk-verify -f markdown -d -o /tmp/report.md "$ipk"
+            code=$?
+            cat /tmp/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
+            webosbrew-ipk-verify -f plain "$ipk" > "build/webos/$(basename "$ipk" .ipk).firmware-check.txt" 2>&1
+            case $code in
+              0) echo "$(basename "$ipk"): compatible with every firmware checked" ;;
+              1) echo "$(basename "$ipk"): libraries the firmware data does not have (expected, see above)" ;;
+              6) echo "::error::$(basename "$ipk"): built in a way no TV will install"; worst=6 ;;
+              *) echo "::warning::$(basename "$ipk"): the checker could not check it (exit $code)" ;;
+            esac
+          done
+          [ "$worst" = 6 ] && exit 1
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: vesper-movies-webos
+          path: |
+            build/webos/*.ipk
+            build/webos/*.firmware-check.txt
+          if-no-files-found: ignore
+          retention-days: 2
+
+  tvos:
+    name: Apple TV (unsigned .ipa, for sideloading)
+    needs: plan
+    if: ${{ needs.plan.outputs.tvos == 'true' }}
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - run: flutter pub get
+      - name: Check the project and its plugin copies are current
+        run: |
+          python3 tool/tvos/vendor_plugins.py --check
+          python3 tool/tvos/make_project.py
+          git diff --exit-code -- tvos/ || { echo "::error::tvos/ is not what tool/tvos/make_project.py makes: run it and commit the result."; exit 1; }
+      - name: Unpack the engines
+        run: |
+          rm -rf tvos/Frameworks && mkdir -p tvos/Frameworks
+          unzip -q packages/vyse_usenet/binaries/vyse-usenet-tvos-arm64.xcframework.zip -d tvos/Frameworks
+          plutil -p tvos/Frameworks/VyseUsenet-tvos.xcframework/Info.plist | grep -E 'LibraryIdentifier|SupportedPlatform'
+          nm -gU tvos/Frameworks/VyseUsenet-tvos.xcframework/tvos-arm64/libvyse_usenet.a 2>/dev/null | grep -E ' T _(TorrServer|VyseUsenet)Start$' | sort -u
+      - name: Build whisper.cpp
+        run: |
+          git submodule update --init --depth 1 third_party/whisper.cpp
+          bash packages/vyse_whisper/tool/build_apple.sh tvos tvos/Frameworks/VyseWhisper.xcframework
+      - name: Fetch WebRTC for tvOS
+        run: bash tvos/scripts/fetch_webrtc.sh
+      - name: Fetch the Flutter engine for tvOS
+        run: |
+          flutter precache --ios
+          bash tvos/scripts/fetch_engine.sh
+          echo "Dart: engine $(cat "$HOME/.cache/flutter-tvos-engine/v$(cat tvos/engine.version)/out/host_release/dart-sdk/version" 2>/dev/null), Flutter $(cat "$FLUTTER_ROOT/bin/cache/dart-sdk/version")"
+          echo "Flutter's engine: $(cat "$FLUTTER_ROOT/bin/cache/engine.stamp" 2>/dev/null || cat "$FLUTTER_ROOT/bin/internal/engine.version")"
+          lipo -archs "$FLUTTER_ROOT/bin/cache/artifacts/engine/ios-release/gen_snapshot_arm64" || true
+          ENGINE="$(sed -n 's/^FLUTTER_LOCAL_ENGINE=//p' tvos/Flutter/Generated.xcconfig)"
+          echo "this Mac: $(uname -m)"
+          find "$ENGINE/out" -maxdepth 3 \( -name 'gen_snapshot*' -o -name dartaotruntime \) -type f | while read -r f; do
+            echo "  ${f#"$ENGINE/out/"}: $(lipo -archs "$f" 2>/dev/null || echo '?')"
+          done
+      - name: Resolve Swift packages (MPVKit)
+        run: |
+          for try in 1 2 3; do
+            xcodebuild -resolvePackageDependencies -workspace tvos/Runner.xcworkspace -scheme Runner && exit 0
+            echo "::warning::resolving the Swift packages failed (try $try); starting again with an empty package cache"
+            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" "$HOME/Library/org.swift.swiftpm" tvos/Runner.xcworkspace/xcshareddata/swiftpm/configuration
+            sleep 10
+          done
+          exit 1
+      - name: Build for Apple TV
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild -workspace tvos/Runner.xcworkspace -scheme Runner -configuration Release \
+            -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath build/tvos-derived \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build/tvos-build.log 2>&1
+          status=$?
+          set -e
+          grep -E '└─|error:|ERROR|warning: .*(tvos/|MpvPlayer/|torrserver)' build/tvos-build.log | head -n 300 || true
+          if [ "$status" != 0 ]; then
+            echo "::error::xcodebuild failed ($status); the last of its output:"
+            tail -n 150 build/tvos-build.log
+            exit "$status"
+          fi
+      - name: Look inside the app
+        run: |
+          APP=build/tvos-derived/Build/Products/Release-appletvos/Runner.app
+          ls -la "$APP" "$APP/Frameworks"
+          for f in App Flutter; do
+            B="$APP/Frameworks/$f.framework/$f"
+            [ -f "$B" ] || { echo "::error::$f.framework is not in the app"; exit 1; }
+            echo "$f.framework: $(stat -f%z "$B") bytes, $(lipo -archs "$B")"
+          done
+          [ "$(stat -f%z "$APP/Frameworks/App.framework/App")" -gt 5000000 ] || { echo "::error::App.framework is too small to hold the app's Dart"; exit 1; }
+          echo "Runner: $(stat -f%z "$APP/Runner") bytes"
+          [ "$(stat -f%z "$APP/Runner")" -gt 30000000 ] && echo "torrent engine linked in" || { echo "::error::the app's program is too small to hold the torrent engine"; exit 1; }
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :MinimumOSVersion' -c 'Print :DTPlatformName' "$APP/Info.plist"
+          otool -L "$APP/Runner" | head -n 30
+          bash packages/vyse_usenet/tool/one_go_runtime.sh "$APP"
+          bash packages/vyse_whisper/tool/check_app.sh "$APP"
+      - name: Package an unsigned .ipa
+        run: |
+          rm -rf Payload && mkdir -p Payload
+          cp -R build/tvos-derived/Build/Products/Release-appletvos/Runner.app Payload/
+          zip -qry Vesper_Movies_tvOS-unsigned.ipa Payload
+          ls -la Vesper_Movies_tvOS-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: vesper-movies-tvos-unsigned
+          path: |
+            Vesper_Movies_tvOS-unsigned.ipa
+            build/tvos-build.log
+          if-no-files-found: ignore
+          retention-days: 2
+
+  tvos-start:
+    name: Apple TV start test (simulator)
+    needs: plan
+    if: ${{ needs.plan.outputs.tvos_start == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/vyse_usenet/engine/go.mod
+          cache-dependency-path: packages/vyse_usenet/engine/go.sum
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - run: flutter pub get
+      - name: Build the engines for the simulator
+        run: |
+          python3 packages/vyse_usenet/tool/build_engine.py tvos-sim-arm64 build/engine-sim
+          rm -rf tvos/Frameworks && mkdir -p tvos/Frameworks
+          unzip -q build/engine-sim/VyseUsenet-tvos-simulator.xcframework.zip -d tvos/Frameworks
+          plutil -p tvos/Frameworks/VyseUsenet-tvos.xcframework/Info.plist | grep -E 'LibraryIdentifier|SupportedPlatform'
+      - name: Build whisper.cpp for the simulator
+        run: |
+          git submodule update --init --depth 1 third_party/whisper.cpp
+          bash packages/vyse_whisper/tool/build_apple.sh tvos-sim tvos/Frameworks/VyseWhisper.xcframework
+      - name: Fetch WebRTC for tvOS
+        run: bash tvos/scripts/fetch_webrtc.sh
+      - name: Fetch the Flutter engine for tvOS
+        run: |
+          bash tvos/scripts/fetch_engine.sh
+          ls "$(sed -n 's/^FLUTTER_LOCAL_ENGINE=//p' tvos/Flutter/Generated.xcconfig)/out"
+      - name: Resolve Swift packages (MPVKit)
+        run: |
+          for try in 1 2 3; do
+            xcodebuild -resolvePackageDependencies -workspace tvos/Runner.xcworkspace -scheme Runner && exit 0
+            echo "::warning::resolving the Swift packages failed (try $try); starting again with an empty package cache"
+            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" "$HOME/Library/org.swift.swiftpm" tvos/Runner.xcworkspace/xcshareddata/swiftpm/configuration
+            sleep 10
+          done
+          exit 1
+      - name: Build for the Apple TV simulator
+        run: |
+          mkdir -p build/tvos-start
+          set +e
+          xcodebuild -workspace tvos/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -sdk appletvsimulator -destination 'generic/platform=tvOS Simulator' -derivedDataPath build/tvos-sim-derived \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES \
+            build > build/tvos-start/build.log 2>&1
+          status=$?
+          set -e
+          grep -E '└─|error:|ERROR|warning: .*(tvos/|MpvPlayer/|torrserver)' build/tvos-start/build.log | head -n 300 || true
+          if [ "$status" != 0 ]; then
+            echo "::error::xcodebuild failed ($status); the last of its output:"
+            tail -n 150 build/tvos-start/build.log
+            exit "$status"
+          fi
+          APP=build/tvos-sim-derived/Build/Products/Debug-appletvsimulator/Runner.app
+          ls -la "$APP" "$APP/Frameworks"
+          bash packages/vyse_usenet/tool/one_go_runtime.sh "$APP"
+          bash packages/vyse_whisper/tool/check_app.sh "$APP"
+      - name: Start a simulated Apple TV
+        run: |
+          pick() {
+            xcrun simctl list -j runtimes | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)
+          rts = [r for r in d["runtimes"] if r.get("platform") == "tvOS" and r.get("isAvailable")]
+          rts.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
+          if not rts:
+              sys.exit(1)
+          rt = rts[-1]
+          types = [t for t in rt.get("supportedDeviceTypes", []) if "Apple TV" in t["name"]]
+          types.sort(key=lambda t: ("4K" not in t["name"], t["name"]))
+          print(rt["identifier"], types[0]["identifier"], rt["version"], types[0]["name"].replace(" ", "_"))
+          '
+          }
+          if ! picked="$(pick)"; then
+            echo "no tvOS simulator here: fetching one"
+            xcodebuild -downloadPlatform tvOS
+            picked="$(pick)"
+          fi
+          read -r RUNTIME TYPE VERSION NAME <<< "$picked"
+          echo "tvOS $VERSION, $NAME"
+          UDID="$(xcrun simctl create vyse-start "$TYPE" "$RUNTIME")"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+      - name: Start VyseTV and watch it
+        run: |
+          APP=build/tvos-sim-derived/Build/Products/Debug-appletvsimulator/Runner.app
+          OUT="$PWD/build/tvos-start"
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          xcrun simctl install "$UDID" "$APP"
+          started="$(date +'%Y-%m-%d %H:%M:%S')"
+          launched="$(xcrun simctl launch --stdout="$OUT/stdout.log" --stderr="$OUT/stderr.log" "$UDID" "$BUNDLE")"
+          echo "$launched"
+          PID="${launched##*: }"
+          alive=yes
+          memory() { echo "  memory: $(( $(ps -o rss= -p "$PID" 2>/dev/null || echo 0) / 1024 )) MB resident"; }
+          for second in 5 10 20 30 45 60 75 90; do
+            sleep $(( second - ${last:-0} )); last=$second
+            if kill -0 "$PID" 2>/dev/null; then
+              echo "after ${second} s: VyseTV is running (pid $PID)"
+              memory
+            else
+              echo "after ${second} s: VyseTV is NOT running"
+              alive=no
+              break
+            fi
+            if [ "$second" = 20 ] || [ "$second" = 90 ]; then
+              xcrun simctl io "$UDID" screenshot "$OUT/screen-${second}s.png" >/dev/null 2>&1 || true
+            fi
+          done
+          if [ "$alive" = yes ]; then footprint "$PID" 2>/dev/null | head -n 12 || true; fi
+          echo "== what the app printed (stdout)"
+          tail -n 200 "$OUT/stdout.log" 2>/dev/null || true
+          echo "== what the app printed (stderr)"
+          tail -n 300 "$OUT/stderr.log" 2>/dev/null || true
+          echo "== what the system logged for it"
+          xcrun simctl spawn "$UDID" log show --start "$started" --style compact \
+            --predicate 'process == "Runner" OR eventMessage CONTAINS[c] "com.vyse.vyseTv"' > "$OUT/system.log" 2>&1 || true
+          grep -v -E 'BKS|RunningBoard|FrontBoard' "$OUT/system.log" | tail -n 300 || true
+          echo "== crash reports"
+          mkdir -p "$OUT/crashes"
+          find "$HOME/Library/Logs/DiagnosticReports" -newer "$APP/Info.plist" -iname 'Runner*' -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
+          for f in "$OUT"/crashes/*; do
+            [ -f "$f" ] || continue
+            echo "--- $(basename "$f")"
+            head -c 20000 "$f"
+            echo
+          done
+          if [ "$alive" = yes ]; then
+            echo "VyseTV started on the simulated Apple TV and was still running after 90 s."
+          else
+            echo "::error::VyseTV did not stay up on the simulated Apple TV (see the output above and the crash reports)."
+            exit 1
+          fi
+      - name: Ask the app for whisper.cpp
+        run: |
+          APP=build/tvos-sim-derived/Build/Products/Debug-appletvsimulator/Runner.app
+          OUT="$PWD/build/tvos-start"
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+          DATA="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)"
+          mkdir -p "$DATA/tmp"
+          cp third_party/whisper.cpp/models/for-tests-ggml-tiny.bin "$DATA/tmp/whisper-test.bin"
+          SIMCTL_CHILD_VYSE_SELFTEST=whisper SIMCTL_CHILD_VYSE_SELFTEST_MODEL="$DATA/tmp/whisper-test.bin" \
+            xcrun simctl launch --stdout="$OUT/selftest.log" --stderr="$OUT/selftest-stderr.log" "$UDID" "$BUNDLE"
+          for _ in $(seq 1 150); do
+            grep -q -E '^VYSE_SELFTEST (passed|failed)' "$OUT/selftest.log" 2>/dev/null && break
+            sleep 2
+          done
+          grep '^VYSE_SELFTEST' "$OUT/selftest.log" || true
+          if ! grep -q '^VYSE_SELFTEST passed' "$OUT/selftest.log" 2>/dev/null; then
+            echo "::error::the app's whisper.cpp check did not pass on the simulated Apple TV; the last of its output:"
+            tail -n 80 "$OUT/selftest.log" "$OUT/selftest-stderr.log" 2>/dev/null || true
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: vesper-movies-tvos-start-test
+          path: build/tvos-start
+          if-no-files-found: ignore
+          retention-days: 2
+
+  tvos-torrent:
+    name: Apple TV torrent engine (TorrServerKit.xcframework)
+    needs: plan
+    if: ${{ needs.plan.outputs.tvos_torrent == 'true' }}
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build
+        run: bash packages/torrserver_flutter/tool/go-shim/build-tvos-xcframework.sh
+        env:
+          OUTPUT_DIR: ${{ github.workspace }}/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: torrserverkit-tvos
+          path: dist/TorrServerKit-tvos.xcframework.zip
+          retention-days: 2
+
+  tizen:
+    name: Samsung TV (Tizen)
+    needs: plan
+    if: ${{ needs.plan.outputs.tizen == 'true' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The Tizen SDK licence
+        env:
+          TIZEN_SDK_LICENSE: ${{ vars.TIZEN_SDK_LICENSE }}
+        run: |
+          if [ "$TIZEN_SDK_LICENSE" != "accepted" ]; then
+            echo "::error::The Tizen SDK is under the Tizen SDK licence. Read it (developer.tizen.org), and if you accept it set the repository variable TIZEN_SDK_LICENSE to: accepted"
+            exit 1
+          fi
+      - name: Write the server settings
+        shell: bash
+        env:
+          SERVER_CONFIG: ${{ secrets.SERVER_CONFIG }}
+        run: |
+          if [ -z "$SERVER_CONFIG" ]; then
+            cp lib/data/server_config.example.dart lib/data/server_config.dart
+          else
+            printf '%s' "$SERVER_CONFIG" | base64 -d > lib/data/server_config.dart
+          fi
+          grep -q updateListAddresses lib/data/server_config.dart
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: The Tizen SDK's tools, and flutter-tizen
+        run: bash tool/tizen/setup.sh --accept-tizen-sdk-license
+      - uses: actions/cache@v4
+        with:
+          path: native/tvconv/build/cache
+          key: tvconv-tizen-${{ hashFiles('native/tvconv/build.py') }}
+      - name: Build (the TV's own libraries, then Tizen 6.0, 6.5 and 10.0)
+        run: bash tool/tizen/build.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: vesper-movies-tizen
+          path: build/tizen/*.tpk
+          if-no-files-found: ignore
+          retention-days: 2
+
+  release:
+    name: Publish the GitHub release
+    needs: [plan, linux, macos, ios, android, windows, webos, tizen, tvos]
+    if: |
+      always() &&
+      needs.plan.outputs.release == 'true' &&
+      needs.linux.result == 'success' &&
+      needs.macos.result == 'success' &&
+      needs.ios.result == 'success' &&
+      needs.android.result == 'success' &&
+      needs.windows.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - id: version
+        run: |
+          version=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml | head -1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v$version" ]; then
+            echo "::error::The tag ${{ github.ref_name }} does not match pubspec.yaml's version ($version)."
+            exit 1
+          fi
+          mkdir -p dist
+          find artifacts -type f -name 'Vesper_Movies_*' -exec cp {} dist/ \;
+          find artifacts -type f -name '*.ipk' -exec cp {} dist/ \;
+          ls -la dist
+      - name: Build and sign latest.json
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::No UPDATE_SIGNING_KEY secret: the release would carry no signed update information, and the in-app updater would never see it."
+            exit 1
+          fi
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update-signing-key.pem"
+          ver="${{ steps.version.outputs.version }}"
+          tag="v$ver"
+          base="${{ github.server_url }}/${{ github.repository }}/releases/download/$tag"
+          declare -A release_files=(
+            [android-arm64-v8a]=Vesper_Movies_Android-arm64.apk
+            [android-armeabi-v7a]=Vesper_Movies_Android-armv7.apk
+            [android-x86_64]=Vesper_Movies_Android-x86_64.apk
+            [windows-x64-setup]=Vesper_Movies_Setup.exe
+            [windows-x64]=Vesper_Movies_Windows.zip
+            [linux-x64]=Vesper_Movies_x86_64.AppImage
+            [linux-arm64]=Vesper_Movies_aarch64.AppImage
+            [macos]=Vesper_Movies_macos.dmg
+            [ios]=Vesper_Movies_unsigned.ipa
+            [tizen-6.0]="Vesper_Movies_${ver}-tizen6.0.tpk"
+            [tizen-6.5]="Vesper_Movies_${ver}-tizen6.5.tpk"
+            [tizen-10.0]="Vesper_Movies_${ver}-tizen10.0.tpk"
+            [tvos]=Vesper_Movies_tvOS-unsigned.ipa
+          )
+          webos_main="$(cd dist && ls -1 *.ipk 2>/dev/null | grep -v _older-webos.ipk | head -n 1 || true)"
+          webos_older="$(cd dist && ls -1 *_older-webos.ipk 2>/dev/null | head -n 1 || true)"
+          [ -n "$webos_main" ] && release_files[webos]="$webos_main"
+          [ -n "$webos_older" ] && release_files[webos-older]="$webos_older"
+          declare -A release_platform=(
+            [android-arm64-v8a]="Android"
+            [android-armeabi-v7a]="Android"
+            [android-x86_64]="Android"
+            [windows-x64-setup]="Windows"
+            [windows-x64]="Windows"
+            [linux-x64]="Linux"
+            [linux-arm64]="Linux"
+            [macos]="macOS"
+            [ios]="iOS"
+            [tizen-6.0]="Samsung TV (Tizen)"
+            [tizen-6.5]="Samsung TV (Tizen)"
+            [tizen-10.0]="Samsung TV (Tizen)"
+            [tvos]="Apple TV"
+            [webos]="LG TV (webOS)"
+            [webos-older]="LG TV (webOS)"
+          )
+          declare -A release_arch=(
+            [android-arm64-v8a]="ARM64 (arm64-v8a)"
+            [android-armeabi-v7a]="ARMv7, 32-bit (armeabi-v7a)"
+            [android-x86_64]="x86-64"
+            [windows-x64-setup]="x64"
+            [windows-x64]="x64"
+            [linux-x64]="x86-64"
+            [linux-arm64]="ARM64 (aarch64)"
+            [macos]="Universal (Intel + Apple silicon)"
+            [ios]="arm64, unsigned"
+            [tizen-6.0]="Tizen 6.0"
+            [tizen-6.5]="Tizen 6.5"
+            [tizen-10.0]="Tizen 10.0"
+            [tvos]="arm64, unsigned"
+            [webos]="webOS 26"
+            [webos-older]="webOS 4 to 25"
+          )
+          declare -A release_note=(
+            [android-arm64-v8a]="Almost every phone and tablet since 2019"
+            [android-armeabi-v7a]="Only if the ARM64 one won't install"
+            [android-x86_64]="Emulators and a few x86 tablets"
+            [windows-x64-setup]="Recommended: installs for your user, no admin prompt"
+            [windows-x64]="Portable: unzip anywhere, run vyse_tv.exe"
+            [linux-x64]="Most PCs"
+            [linux-arm64]="ARM boards and laptops"
+            [macos]="14 or later, one file for both chip types"
+            [ios]="15.5 or later, sideload with AltStore, SideStore or Sideloadly"
+            [tizen-6.0]="2019 to 2021 Samsung TVs"
+            [tizen-6.5]="2021 to 2023 Samsung TVs"
+            [tizen-10.0]="2024 and newer Samsung TVs"
+            [tvos]="Sideload with AltStore, SideStore or a jailbreak"
+            [webos]="2025 and newer LG TVs, install via Homebrew or ares-install"
+            [webos-older]="2016 to 2024 LG TVs, install via Homebrew or ares-install"
+          )
+          args=()
+          {
+            echo "| Platform | Architecture | File | Notes |"
+            echo "| --- | --- | --- | --- |"
+          } > dist/RELEASE_NOTES.md
+          for platform in android-arm64-v8a android-armeabi-v7a android-x86_64 windows-x64-setup windows-x64 linux-x64 linux-arm64 macos ios tizen-6.0 tizen-6.5 tizen-10.0 tvos webos webos-older; do
+            f="dist/${release_files[$platform]}"
+            [ -f "$f" ] || continue
+            args+=(--file "$platform" "$f" "$base/${release_files[$platform]}")
+            echo "| ${release_platform[$platform]} | ${release_arch[$platform]} | [\`${release_files[$platform]}\`]($base/${release_files[$platform]}) | ${release_note[$platform]} |" >> dist/RELEASE_NOTES.md
+          done
+          {
+            echo
+            echo "The updater inside the app checks this release's signed \`latest.json\` and offers the right file for each device by itself."
+          } >> dist/RELEASE_NOTES.md
+          python3 scripts/make_update.py "${{ steps.version.outputs.version }}" \
+            --notes "Vesper Movies ${{ steps.version.outputs.version }}" \
+            --key "$RUNNER_TEMP/update-signing-key.pem" --out build/update "${args[@]}"
+          cp build/update/latest.json build/update/latest.json.sig dist/
+          rm -f "$RUNNER_TEMP/update-signing-key.pem"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Vesper Movies ${{ steps.version.outputs.version }}
+          body_path: dist/RELEASE_NOTES.md
+          generate_release_notes: true
+          files: dist/*

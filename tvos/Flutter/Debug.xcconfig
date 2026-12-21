@@ -1,0 +1,9 @@
+#include "Generated.xcconfig"
+
+// AVKit owns UIWindow.avDisplayManager (the player's frame-rate and dynamic-range matching);
+// Swift's autolinking does not always ask for it, so it is linked here (as upstream does). The
+// rest is what the engines' Go library (Usenet and torrents in one) needs, as its iPhone podspec says,
+// and what whisper.cpp needs (packages/vyse_whisper: Accelerate and C++).
+OTHER_LDFLAGS = $(inherited) -framework AVKit -framework SystemConfiguration -framework Security -lresolv -framework Accelerate -lc++
+// The engine's simulator Flutter.framework is arm64 only.
+EXCLUDED_ARCHS[sdk=appletvsimulator*] = x86_64

@@ -1,0 +1,24 @@
+name: vyse_whisper
+description: whisper.cpp (speech to words, for automatic subtitle sync) linked into VyseTV's macOS and iPhone apps; the Apple TV app links the same library by hand, and the other platforms build it into vysetv_llama.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+  flutter: '>=3.10.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      # No Dart of its own: the app's lib/data/subtitles/whisper_sync.dart finds the bridge's
+      # functions by name (DynamicLibrary.process()); the pod links them in (darwin/)
+      ios:
+        ffiPlugin: true
+        sharedDarwinSource: true
+      macos:
+        ffiPlugin: true
+        sharedDarwinSource: true

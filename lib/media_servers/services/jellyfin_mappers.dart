@@ -1,0 +1,586 @@
+import '../media/media_browser_dialect.dart';
+import '../media/ids.dart';
+import '../media/media_hub.dart';
+import '../media/media_item.dart';
+import '../media/media_kind.dart';
+import '../media/media_library.dart';
+import '../media/media_part.dart';
+import '../media/media_person.dart';
+import '../media/media_rating.dart';
+import '../media/media_role.dart';
+import '../media/media_stream.dart';
+import '../media/media_version.dart';
+import '../support/strings.dart';
+import '../utils/jellyfin_time.dart';
+import '../utils/json_utils.dart';
+import '../utils/resolution_label.dart';
+import 'file_info_parser.dart';
+import 'jellyfin_display_metadata.dart';
+
+Map<String, dynamic>? jellyfinFirstVideoStream(Object? streams) {
+  if (streams is! List) return null;
+  for (final stream in streams) {
+    if (stream is Map<String, dynamic> && (stream['Type'] as String?)?.toLowerCase() == 'video') {
+      return stream;
+    }
+  }
+  return null;
+}
+
+MediaVersion jellyfinMediaSourceToVersion(
+  Map<String, dynamic> source, {
+  required String versionId,
+  required String partId,
+  String? streamPath,
+  List<MediaStream> streams = const [],
+  bool includePartDuration = false,
+  bool requireParsedVideoStreamForDimensions = false,
+  String? name,
+}) {
+  final rawVideo = jellyfinFirstVideoStream(source['MediaStreams']);
+  final parsedVideo = streams.firstWhere(
+    (stream) => stream.kind == MediaStreamKind.video,
+    orElse: () => const MediaStream(id: '', kind: MediaStreamKind.unknown),
+  );
+  final hasParsedVideo = parsedVideo.kind == MediaStreamKind.video;
+  final width = flexibleInt(source['Width']) ?? flexibleInt(rawVideo?['Width']);
+  final height = flexibleInt(source['Height']) ?? flexibleInt(rawVideo?['Height']);
+  final exposeDimensions = !requireParsedVideoStreamForDimensions || hasParsedVideo;
+  return MediaVersion(
+    id: versionId,
+    width: exposeDimensions ? width : null,
+    height: exposeDimensions ? height : null,
+    videoResolution: resolutionLabelFromDimensions(width, height),
+    videoCodec: hasParsedVideo ? parsedVideo.codec : rawVideo?['Codec'] as String?,
+    bitrate: bitrateKbpsFromBps(flexibleInt(source['Bitrate'])),
+    container: source['Container'] as String?,
+    parts: [
+      MediaPart(
+        id: partId,
+        streamPath: streamPath,
+        file: source['Path'] as String?,
+        sizeBytes: flexibleInt(source['Size']),
+        container: source['Container'] as String?,
+        durationMs: includePartDuration ? jellyfinTicksToMs(source['RunTimeTicks']) : null,
+        streams: streams,
+      ),
+    ],
+    name: name,
+  );
+}
+
+class JellyfinImageAbsolutizer {
+  final String baseUrl;
+  final String accessToken;
+  const JellyfinImageAbsolutizer({required this.baseUrl, required this.accessToken});
+
+  static Uri joinUri({required String baseUrl, required String urlOrPath}) {
+    final raw = Uri.parse(urlOrPath);
+    if (raw.hasScheme) return raw;
+    final cleanBase = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+    final cleanPath = urlOrPath.startsWith('/') ? urlOrPath : '/$urlOrPath';
+    return Uri.parse('$cleanBase$cleanPath');
+  }
+
+  String? absolutize(String? path) {
+    if (path == null || path.isEmpty) return path;
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    final uri = joinUri(baseUrl: baseUrl, urlOrPath: path);
+    final params = Map<String, String>.from(uri.queryParameters)..['api_key'] = accessToken;
+    return uri.replace(queryParameters: params).toString();
+  }
+
+  MediaItem applyTo(MediaItem item) {
+    final backdropPaths = item.backdropPaths?.map((path) => absolutize(path)!).toList(growable: false);
+    final grandparentBackdropPaths = item.grandparentBackdropPaths
+        ?.map((path) => absolutize(path)!)
+        .toList(growable: false);
+    return item.copyWith(
+      thumbPath: absolutize(item.thumbPath),
+      artPath: backdropPaths == null || backdropPaths.isEmpty ? absolutize(item.artPath) : backdropPaths.first,
+      backdropPaths: backdropPaths,
+      clearLogoPath: absolutize(item.clearLogoPath),
+      backgroundSquarePath: absolutize(item.backgroundSquarePath),
+      parentThumbPath: absolutize(item.parentThumbPath),
+      grandparentThumbPath: absolutize(item.grandparentThumbPath),
+      grandparentArtPath: grandparentBackdropPaths == null || grandparentBackdropPaths.isEmpty
+          ? absolutize(item.grandparentArtPath)
+          : grandparentBackdropPaths.first,
+      grandparentBackdropPaths: grandparentBackdropPaths,
+      roles: item.roles
+          ?.map((r) => MediaRole(id: r.id, tag: r.tag, role: r.role, thumbPath: absolutize(r.thumbPath)))
+          .toList(),
+    );
+  }
+}
+
+String? jellyfinUserImageUrl({
+  required String baseUrl,
+  required String userId,
+  required String? tag,
+  int maxSize = 240,
+}) {
+  if (baseUrl.isEmpty || userId.isEmpty || tag == null || tag.isEmpty) return null;
+  final uri = JellyfinImageAbsolutizer.joinUri(
+    baseUrl: baseUrl,
+    urlOrPath: '/Users/${Uri.encodeComponent(userId)}/Images/Primary',
+  );
+  return uri.replace(queryParameters: {'tag': tag, 'maxWidth': '$maxSize', 'maxHeight': '$maxSize'}).toString();
+}
+
+class JellyfinMappers {
+  JellyfinMappers._();
+
+  static String _segment(String value) => Uri.encodeComponent(value);
+
+  static String _query(String value) => Uri.encodeComponent(value);
+
+  static String _itemImagePath(String id, String type, {String? tag, int? imageIndex}) {
+    final indexPart = imageIndex != null ? '/$imageIndex' : '';
+    final tagPart = tag != null ? '?tag=${_query(tag)}' : '';
+    return '/Items/${_segment(id)}/Images/$type$indexPart$tagPart';
+  }
+
+  static MediaItem? mediaItem(
+    Map<String, dynamic> item, {
+    required ServerId serverId,
+    String? serverName,
+    required JellyfinImageAbsolutizer? absolutizer,
+    MediaBrowserDialect dialect = MediaBrowserDialect.jellyfin,
+  }) {
+    final id = item['Id'] as String?;
+    if (id == null || id.isEmpty) return null;
+    final type = item['Type'] as String?;
+    final kind = type == null && item['IsFolder'] == true ? MediaKind.folder : MediaKind.fromString(type);
+    final childCount = _nonNegativeCount(item['ChildCount']);
+    final leafCount = _nonNegativeCount(item['RecursiveItemCount']) ?? childCount;
+    final albumPrimaryImage = kind == MediaKind.track ? _albumPrimaryImage(item) : null;
+    final backdropPaths = _backdropImagePaths(id, item['BackdropImageTags']);
+    final parentBackdropPaths = _parentBackdropImagePaths(item);
+    final seriesBackdropPath = _seriesBackdropImage(item);
+    final grandparentBackdropPaths = parentBackdropPaths.isNotEmpty
+        ? parentBackdropPaths
+        : seriesBackdropPath == null
+        ? const <String>[]
+        : <String>[seriesBackdropPath];
+
+    final mapped = JellyfinMediaItem(
+      dialect: dialect,
+      id: id,
+      kind: kind,
+      guid: id,
+      title: item['Name'] as String?,
+      titleSort: item['SortName'] as String?,
+      summary: item['Overview'] as String?,
+      tagline: _firstString(item['Taglines']),
+      originalTitle: item['OriginalTitle'] as String? ?? _trackArtistsOriginalTitle(item),
+      studio: _firstStudioName(item['Studios']),
+      year: item['ProductionYear'] as int?,
+      originallyAvailableAt: jellyfinIsoToYmd(item['PremiereDate'] as String?),
+      contentRating: item['OfficialRating'] as String?,
+      parentId:
+          item['SeasonId'] as String? ??
+          item['AlbumId'] as String? ??
+          (kind == MediaKind.album ? _firstAlbumArtistId(item) : null) ??
+          item['ParentId'] as String?,
+      parentTitle:
+          item['SeasonName'] as String? ??
+          item['Album'] as String? ??
+          (kind == MediaKind.album ? item['AlbumArtist'] as String? : null),
+      parentThumbPath: _imagePath(item, 'SeasonId', 'SeasonPrimaryImageTag', 'Primary') ?? albumPrimaryImage,
+      parentIndex: item['ParentIndexNumber'] as int?,
+      index: item['IndexNumber'] as int?,
+      grandparentId: item['SeriesId'] as String? ?? (kind == MediaKind.track ? _firstAlbumArtistId(item) : null),
+      grandparentTitle:
+          item['SeriesName'] as String? ?? (kind == MediaKind.track ? item['AlbumArtist'] as String? : null),
+      grandparentThumbPath: _seriesPrimaryImage(item),
+      grandparentArtPath: grandparentBackdropPaths.firstOrNull,
+      grandparentBackdropPaths: grandparentBackdropPaths.isEmpty ? null : grandparentBackdropPaths,
+      thumbPath: _selfImagePath(id, item, 'Primary') ?? albumPrimaryImage,
+      artPath: backdropPaths.firstOrNull,
+      backdropPaths: backdropPaths.isEmpty ? null : backdropPaths,
+      clearLogoPath: _selfImagePath(id, item, 'Logo') ?? _parentLogoImage(item),
+      durationMs: jellyfinTicksToMs(item['RunTimeTicks']),
+      viewOffsetMs: jellyfinTicksToMs(_userData(item)?['PlaybackPositionTicks']),
+      viewCount: _viewCount(item),
+      lastViewedAt: jellyfinIsoToEpochSeconds(_userData(item)?['LastPlayedDate'] as String?),
+      leafCount: leafCount,
+      viewedLeafCount: kind.usesLeafWatchCounts ? _viewedLeafCount(item, leafCount) : null,
+      childCount: childCount,
+      addedAt: jellyfinIsoToEpochSeconds(item['DateCreated'] as String?),
+      updatedAt: jellyfinIsoToEpochSeconds(item['DateLastSaved'] as String? ?? item['DateModified'] as String?),
+      rating: (item['CommunityRating'] as num?)?.toDouble(),
+      ratings: _ratingSources(item, kind),
+      isFavorite: _userData(item)?['IsFavorite'] as bool?,
+      genres: _stringListOrNamePairs(item['Genres'], item['GenreItems']),
+      directors: _peopleByType(item['People'], 'Director'),
+      writers: _peopleByType(item['People'], 'Writer'),
+      producers: _peopleByType(item['People'], 'Producer'),
+      countries: _stringList(item['ProductionLocations']),
+      collections: null,
+      labels: _stringListOrNamePairs(item['Tags'], item['TagItems']),
+      styles: null,
+      moods: null,
+      roles: _actors(item['People']),
+      mediaVersions: _mediaVersions(item['MediaSources']),
+      libraryId: null,
+      libraryTitle: null,
+      playlistItemId: item['PlaylistItemId'] as String?,
+      serverId: serverId,
+      serverName: serverName,
+      raw: item,
+    );
+    return absolutizer == null ? mapped : absolutizer.applyTo(mapped);
+  }
+
+  static MediaLibrary? library(
+    Map<String, dynamic> view, {
+    required ServerId serverId,
+    String? serverName,
+    MediaBrowserDialect dialect = MediaBrowserDialect.jellyfin,
+  }) {
+    final id = view['Id'] as String?;
+    if (id == null || id.isEmpty) return null;
+    final collectionType = view['CollectionType'] as String?;
+    final type = view['Type'] as String?;
+    return MediaLibrary(
+      id: id,
+      backend: dialect.backend,
+      title: view['Name'] as String? ?? t.libraries.fallbackTitle,
+      kind: _libraryKindFromCollectionType(collectionType, type),
+      defaultBrowseKinds: _defaultBrowseKindsFromCollectionType(collectionType, type),
+      updatedAt: jellyfinIsoToEpochSeconds(view['DateLastSaved'] as String? ?? view['DateModified'] as String?),
+      createdAt: jellyfinIsoToEpochSeconds(view['DateCreated'] as String?),
+      hidden: false,
+      isShared: false,
+      serverId: serverId,
+      serverName: serverName,
+    );
+  }
+
+  static MediaHub syntheticHub({
+    required String identifier,
+    required String title,
+    required String type,
+    required List<Map<String, dynamic>> items,
+    required ServerId serverId,
+    String? serverName,
+    MediaItem? Function(Map<String, dynamic>)? mapItem,
+    int? previewLimit,
+  }) {
+    final mapper = mapItem ?? ((it) => mediaItem(it, serverId: serverId, serverName: serverName, absolutizer: null));
+    final mappedItems = items.map(mapper).whereType<MediaItem>().toList();
+    return MediaHub(
+      id: identifier,
+      identifier: identifier,
+      title: title,
+      type: type,
+      items: mappedItems,
+      size: mappedItems.length,
+      more: previewLimit != null && items.length >= previewLimit,
+      serverId: serverId,
+      serverName: serverName,
+    );
+  }
+
+  static MediaKind _libraryKindFromCollectionType(String? collectionType, String? type) {
+    final ct = collectionType?.trim().toLowerCase();
+    if (ct != null && ct.isNotEmpty) {
+      return switch (ct) {
+        'movies' => MediaKind.movie,
+        'tvshows' => MediaKind.show,
+        'music' => MediaKind.artist,
+        'musicvideos' => MediaKind.clip,
+        'homevideos' => MediaKind.clip,
+        'photos' => MediaKind.photo,
+        'boxsets' => MediaKind.collection,
+        'playlists' => MediaKind.playlist,
+        _ => MediaKind.unknown,
+      };
+    }
+    return MediaKind.fromString(type);
+  }
+
+  static List<MediaKind> _defaultBrowseKindsFromCollectionType(String? collectionType, String? type) {
+    final ct = collectionType?.trim();
+    return (ct == null || ct.isEmpty) && type?.toLowerCase() == 'collectionfolder'
+        ? const [MediaKind.movie, MediaKind.show]
+        : const <MediaKind>[];
+  }
+
+  static Map<String, dynamic>? _userData(Map<String, dynamic> item) {
+    final ud = item['UserData'];
+    return ud is Map<String, dynamic> ? ud : null;
+  }
+
+  static int? _nonNegativeCount(Object? value) {
+    final count = flexibleInt(value);
+    return count != null && count >= 0 ? count : null;
+  }
+
+  static int _viewCount(Map<String, dynamic> item) {
+    final ud = _userData(item);
+    if (ud?['Played'] != true) return 0;
+    final playCount = flexibleInt(ud?['PlayCount']);
+    if (playCount != null && playCount > 0) return playCount;
+    return 1;
+  }
+
+  static int? _viewedLeafCount(Map<String, dynamic> item, int? total) {
+    final unplayed = _nonNegativeCount(_userData(item)?['UnplayedItemCount']);
+    if (total == null || unplayed == null) return null;
+    if (unplayed >= total) return 0;
+    return total - unplayed;
+  }
+
+  static List<MediaRatingSource>? _ratingSources(Map<String, dynamic> item, MediaKind kind) {
+    if (kind == MediaKind.photo) return null;
+
+    final ratings = <MediaRatingSource>[];
+    if (_finiteRating(item['CommunityRating']) case final community? when community >= 0 && community <= 10) {
+      ratings.add(MediaRatingSource(source: 'audience', value: community));
+    }
+    if (_finiteRating(item['CriticRating']) case final critic? when critic >= 0 && critic <= 100) {
+      ratings.add(MediaRatingSource(source: 'rottenTomatoesCritic', value: critic / 10));
+    }
+    return ratings.isEmpty ? null : ratings;
+  }
+
+  static double? _finiteRating(Object? value) {
+    final rating = flexibleDouble(value);
+    return rating != null && rating.isFinite ? rating : null;
+  }
+
+  static MediaPersonDetails personDetails(Map<String, dynamic> item) => MediaPersonDetails(
+    biography: firstNonBlank([item['Overview'] as String?]),
+    birthDate: MediaPersonDetails.parseDate(item['PremiereDate']),
+    deathDate: MediaPersonDetails.parseDate(item['EndDate']),
+    birthPlace: firstNonBlank([_firstString(item['ProductionLocations'])]),
+  );
+
+  static String? _firstString(Object? list) {
+    if (list is List && list.isNotEmpty && list.first is String) return list.first as String;
+    return null;
+  }
+
+  static String? _firstStudioName(Object? list) {
+    if (list is List && list.isNotEmpty) {
+      final first = list.first;
+      if (first is Map<String, dynamic>) return first['Name'] as String?;
+    }
+    return null;
+  }
+
+  static List<String>? _stringList(Object? list) {
+    return stringListFromRaw(list);
+  }
+
+  static List<String>? _stringListOrNamePairs(Object? plain, Object? namePairs) {
+    final direct = stringListFromRaw(plain);
+    if (direct != null && direct.isNotEmpty) return direct;
+    if (namePairs is! List) return direct;
+    final result = <String>[];
+    for (final entry in namePairs) {
+      if (entry is! Map<String, dynamic>) continue;
+      final name = entry['Name'];
+      if (name is String && name.trim().isNotEmpty) result.add(name.trim());
+    }
+    return nullIfEmptyList(result) ?? direct;
+  }
+
+  static List<String>? _peopleByType(Object? list, String type) {
+    if (list is! List) return null;
+    final result = <String>[];
+    for (final entry in list) {
+      if (entry is Map<String, dynamic> && entry['Type'] == type) {
+        final name = entry['Name'] as String?;
+        if (name != null) result.add(name);
+      }
+    }
+    return nullIfEmptyList(result);
+  }
+
+  static List<MediaRole>? _actors(Object? list) {
+    if (list is! List) return null;
+    final result = <MediaRole>[];
+    for (final entry in list) {
+      if (entry is Map<String, dynamic> && (entry['Type'] == 'Actor' || entry['Type'] == 'GuestStar')) {
+        result.add(
+          MediaRole(
+            id: entry['Id'] as String?,
+            tag: entry['Name'] as String? ?? '',
+            role: entry['Role'] as String?,
+            thumbPath: _personImage(entry),
+          ),
+        );
+      }
+    }
+    return nullIfEmptyList(result);
+  }
+
+  static String? _personImage(Map<String, dynamic> person) {
+    final id = person['Id'] as String?;
+    final tag = person['PrimaryImageTag'] as String?;
+    if (id == null) return null;
+    return _itemImagePath(id, 'Primary', tag: tag);
+  }
+
+  static List<MediaVersion>? _mediaVersions(Object? sources) {
+    if (sources is! List) return null;
+    final result = <MediaVersion>[];
+    for (final src in sources) {
+      if (src is! Map<String, dynamic>) continue;
+      final id = src['Id'] as String?;
+      if (id == null || id.isEmpty) continue;
+      final streams = _mediaStreams(src['MediaStreams'], source: src);
+      result.add(
+        jellyfinMediaSourceToVersion(
+          src,
+          versionId: id,
+          partId: id,
+          streamPath: '/Videos/${_segment(id)}/stream',
+          streams: streams,
+          includePartDuration: true,
+          requireParsedVideoStreamForDimensions: true,
+          name: src['Name'] as String?,
+        ),
+      );
+    }
+    return nullIfEmptyList(result);
+  }
+
+  static List<MediaStream> _mediaStreams(Object? raw, {Map<String, dynamic>? source}) {
+    if (raw is! List) return const [];
+    final result = <MediaStream>[];
+    final defaultAudioStreamIndex = flexibleInt(source?['DefaultAudioStreamIndex']);
+    final defaultSubtitleStreamIndex = flexibleInt(source?['DefaultSubtitleStreamIndex']);
+    for (final s in raw) {
+      if (s is! Map<String, dynamic>) continue;
+      final f = parseJellyfinStreamFields(s, fallbackIndex: result.length);
+      final kind = switch (f.type) {
+        'video' => MediaStreamKind.video,
+        'audio' => MediaStreamKind.audio,
+        'subtitle' => MediaStreamKind.subtitle,
+        _ => MediaStreamKind.unknown,
+      };
+      final isVideo = kind == MediaStreamKind.video;
+      final isDolbyVision = isVideo && jellyfinVideoStreamIsDolbyVision(s);
+      result.add(
+        MediaStream(
+          id: '${f.index}',
+          kind: kind,
+          index: f.index,
+          codec: f.codec,
+          language: f.language,
+          languageCode: f.languageCode,
+          title: f.title,
+          displayTitle: f.displayTitle,
+          selected: _jellyfinStreamSelected(
+            kind,
+            f,
+            defaultAudioStreamIndex: defaultAudioStreamIndex,
+            defaultSubtitleStreamIndex: defaultSubtitleStreamIndex,
+          ),
+          isDefault: f.isDefault,
+          channels: f.channels,
+          frameRate: f.frameRate,
+          hdr: isVideo && jellyfinVideoStreamIsHdr(source ?? const <String, dynamic>{}, s),
+          dolbyVision: isDolbyVision,
+          dolbyVisionProfile: isDolbyVision ? jellyfinDolbyVisionProfile(s) : null,
+          forced: f.isForced,
+          sidecarPath: f.isExternalFile ? f.deliveryUrl : null,
+        ),
+      );
+    }
+    return result;
+  }
+
+  static bool _jellyfinStreamSelected(
+    MediaStreamKind kind,
+    JellyfinStreamFields stream, {
+    int? defaultAudioStreamIndex,
+    int? defaultSubtitleStreamIndex,
+  }) {
+    return switch (kind) {
+      MediaStreamKind.audio when defaultAudioStreamIndex != null => stream.index == defaultAudioStreamIndex,
+      MediaStreamKind.subtitle when defaultSubtitleStreamIndex != null => stream.index == defaultSubtitleStreamIndex,
+      _ => stream.isDefault,
+    };
+  }
+
+  static String? _selfImagePath(String id, Map<String, dynamic> item, String type) {
+    final tags = item['ImageTags'];
+    if (tags is! Map<String, dynamic>) return null;
+    final tag = tags[type];
+    if (tag is! String || tag.isEmpty) return null;
+    return _itemImagePath(id, type, tag: tag);
+  }
+
+  static List<String> _backdropImagePaths(String id, Object? rawTags) {
+    if (rawTags is! List) return const [];
+    final paths = <String>[];
+    final seenTags = <String>{};
+    for (var index = 0; index < rawTags.length; index++) {
+      final tag = rawTags[index];
+      if (tag is! String || tag.isEmpty || !seenTags.add(tag)) continue;
+      paths.add(_itemImagePath(id, 'Backdrop', tag: tag, imageIndex: index));
+    }
+    return paths;
+  }
+
+  static String? _firstAlbumArtistId(Map<String, dynamic> item) {
+    final albumArtists = item['AlbumArtists'];
+    if (albumArtists is List && albumArtists.isNotEmpty) {
+      final first = albumArtists.first;
+      if (first is Map<String, dynamic>) return first['Id'] as String?;
+    }
+    return null;
+  }
+
+  static String? _trackArtistsOriginalTitle(Map<String, dynamic> item) {
+    final artists = stringListFromRaw(item['Artists']);
+    if (artists == null || artists.isEmpty) return null;
+    final joined = artists.join(', ');
+    return joined == item['AlbumArtist'] as String? ? null : joined;
+  }
+
+  static String? _albumPrimaryImage(Map<String, dynamic> item) {
+    final albumId = item['AlbumId'] as String?;
+    if (albumId == null || albumId.isEmpty) return null;
+    return _itemImagePath(albumId, 'Primary', tag: item['AlbumPrimaryImageTag'] as String?);
+  }
+
+  static String? _seriesPrimaryImage(Map<String, dynamic> item) {
+    final seriesId = item['SeriesId'] as String?;
+    if (seriesId == null) return null;
+    final tag = item['SeriesPrimaryImageTag'] as String?;
+    return _itemImagePath(seriesId, 'Primary', tag: tag);
+  }
+
+  static String? _seriesBackdropImage(Map<String, dynamic> item) {
+    final seriesId = item['SeriesId'] as String?;
+    if (seriesId == null) return null;
+    return _itemImagePath(seriesId, 'Backdrop', imageIndex: 0);
+  }
+
+  static List<String> _parentBackdropImagePaths(Map<String, dynamic> item) {
+    final parentId = item['ParentBackdropItemId'] as String?;
+    if (parentId == null || parentId.isEmpty) return const [];
+    final paths = _backdropImagePaths(parentId, item['ParentBackdropImageTags']);
+    return paths.isEmpty ? [_itemImagePath(parentId, 'Backdrop', imageIndex: 0)] : paths;
+  }
+
+  static String? _parentLogoImage(Map<String, dynamic> item) {
+    final parentId = item['ParentLogoItemId'] as String?;
+    if (parentId == null) return null;
+    final tag = item['ParentLogoImageTag'] as String?;
+    return _itemImagePath(parentId, 'Logo', tag: tag);
+  }
+
+  static String? _imagePath(Map<String, dynamic> item, String idField, String tagField, String type) {
+    final id = item[idField] as String?;
+    if (id == null) return null;
+    final tag = item[tagField] as String?;
+    return _itemImagePath(id, type, tag: tag);
+  }
+}

@@ -1,0 +1,14 @@
+name: mobile_scanner
+description: >-
+  No-op stub replacing the mobile_scanner plugin on non-camera targets
+  (webOS, Tizen) so staging builds do not pull Android/iOS/macOS camera SDKs.
+version: 7.5.0
+publish_to: none
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The notification channel music and audiobooks play under (nowplaying/NowPlayingService) -->
+    <string name="now_playing_channel">Music and audiobooks</string>
+</resources>

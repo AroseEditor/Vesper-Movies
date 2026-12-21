@@ -1,0 +1,119 @@
+package io.github.anilbeesetti.nextlib.media3ext.ffdecoder;
+
+import androidx.annotation.Nullable;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaLibraryInfo;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.LibraryLoader;
+import androidx.media3.common.util.Log;
+import androidx.media3.common.util.UnstableApi;
+
+@UnstableApi
+public final class FfmpegLibrary {
+
+  static {
+    MediaLibraryInfo.registerModule("media3.decoder.ffmpeg");
+  }
+
+  private static final String TAG = "FfmpegLibrary";
+
+  private static final LibraryLoader LOADER =
+      new LibraryLoader("media3ext") {
+        @Override
+        protected void loadLibrary(String name) {
+          System.loadLibrary(name);
+        }
+      };
+
+  private static @Nullable String version;
+  private static int inputBufferPaddingSize = C.LENGTH_UNSET;
+
+  private FfmpegLibrary() {}
+
+  public static void setLibraries(String... libraries) {
+    LOADER.setLibraries(libraries);
+  }
+
+  public static boolean isAvailable() {
+    return LOADER.isAvailable();
+  }
+
+  @Nullable
+  public static String getVersion() {
+    if (!isAvailable()) {
+      return null;
+    }
+    if (version == null) {
+      version = ffmpegGetVersion();
+    }
+    return version;
+  }
+
+  public static int getInputBufferPaddingSize() {
+    if (!isAvailable()) {
+      return C.LENGTH_UNSET;
+    }
+    if (inputBufferPaddingSize == C.LENGTH_UNSET) {
+      inputBufferPaddingSize = ffmpegGetInputBufferPaddingSize();
+    }
+    return inputBufferPaddingSize;
+  }
+
+  public static boolean supportsFormat(String mimeType) {
+    if (!isAvailable()) {
+      return false;
+    }
+    @Nullable String codecName = getCodecName(mimeType);
+    if (codecName == null) {
+      return false;
+    }
+    if (!ffmpegHasDecoder(codecName)) {
+      Log.w(TAG, "No " + codecName + " decoder available. Check the FFmpeg build configuration.");
+      return false;
+    }
+    return true;
+  }
+
+  @Nullable
+  static String getCodecName(String mimeType) {
+    return switch (mimeType) {
+      case "audio/x-ms-wmav2" -> "wmav2";
+      case "audio/x-pcm-dvd" -> "pcm_dvd";
+      case MimeTypes.AUDIO_AAC -> "aac";
+      case MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_MPEG_L1, MimeTypes.AUDIO_MPEG_L2 -> "mp3";
+      case MimeTypes.AUDIO_AC3 -> "ac3";
+      case MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "eac3";
+      case MimeTypes.AUDIO_TRUEHD -> "truehd";
+      case MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "dca";
+      case MimeTypes.AUDIO_VORBIS -> "vorbis";
+      case MimeTypes.AUDIO_OPUS -> "opus";
+      case MimeTypes.AUDIO_AMR_NB -> "amrnb";
+      case MimeTypes.AUDIO_AMR_WB -> "amrwb";
+      case MimeTypes.AUDIO_FLAC -> "flac";
+      case MimeTypes.AUDIO_ALAC -> "alac";
+      case MimeTypes.AUDIO_MLAW -> "pcm_mulaw";
+      case MimeTypes.AUDIO_ALAW -> "pcm_alaw";
+
+      case MimeTypes.VIDEO_H264 -> "h264";
+      case MimeTypes.VIDEO_H265 -> "hevc";
+      case MimeTypes.VIDEO_AV1 -> "libdav1d";
+      case MimeTypes.VIDEO_MPEG -> "mpeg1video";
+      case MimeTypes.VIDEO_MP4V -> "mpeg4";
+      case "video/x-ms-wmv2" -> "wmv2";
+      case MimeTypes.VIDEO_MPEG2 -> "mpeg2video";
+      case MimeTypes.VIDEO_VC1 -> "vc1";
+      case MimeTypes.VIDEO_VP8 -> "vp8";
+      case MimeTypes.VIDEO_VP9 -> "vp9";
+      case MimeTypes.APPLICATION_PGS -> "pgssub";
+      case MimeTypes.APPLICATION_VOBSUB -> "dvdsub";
+      case MimeTypes.APPLICATION_DVBSUBS -> "dvbsub";
+      default -> null;
+    };
+  }
+
+  private static native String ffmpegGetVersion();
+
+  private static native int ffmpegGetInputBufferPaddingSize();
+
+  private static native boolean ffmpegHasDecoder(String codecName);
+}

@@ -1,0 +1,110 @@
+name: TV converter
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  plan:
+    name: Asked for?
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.ask.outputs.go }}
+    steps:
+      - id: ask
+        env:
+          EVENT: ${{ github.event_name }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ] || printf '%s' "$MESSAGE" | grep -qF '[tv-converter]'; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    name: Tests (Linux)
+    needs: plan
+    if: ${{ needs.plan.outputs.go == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: FFmpeg's command line (it makes the test films)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg build-essential
+          ffmpeg -hide_banner -encoders | grep -E ' (libx264|libx265|dca|truehd|eac3|flac|aac) '
+      - uses: actions/cache@v4
+        with:
+          path: native/tvconv/build/cache
+          key: tvconv-linux-${{ hashFiles('native/tvconv/build.py') }}
+      - name: Build
+        run: python3 native/tvconv/build.py linux-x64 build/tvconv/linux-x64
+      - name: Tests
+        env:
+          VTC_LOG_STDERR: "1"
+        run: python3 native/tvconv/test/run_tests.py build/tvconv/linux-x64/libvyse_tvconv.so build/tvconv/test
+      - name: Build with the sanitizers
+        run: python3 native/tvconv/build.py linux-x64-asan build/tvconv/linux-x64-asan
+      - name: Tests under the sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          LD_PRELOAD="$(gcc -print-file-name=libasan.so):$(gcc -print-file-name=libubsan.so)" \
+            python3 native/tvconv/test/run_tests.py build/tvconv/linux-x64-asan/libvyse_tvconv.so build/tvconv/test-asan
+
+  tizen:
+    name: Samsung TV
+    needs: plan
+    if: ${{ needs.plan.outputs.go == 'true' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The Tizen SDK licence
+        env:
+          TIZEN_SDK_LICENSE: ${{ vars.TIZEN_SDK_LICENSE }}
+        run: |
+          if [ "$TIZEN_SDK_LICENSE" != "accepted" ]; then
+            echo "::error::The Tizen SDK is under the Tizen SDK licence. Set the repository variable TIZEN_SDK_LICENSE to: accepted"
+            exit 1
+          fi
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: The Tizen SDK's tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake
+          bash tool/tizen/setup.sh --accept-tizen-sdk-license
+      - uses: actions/cache@v4
+        with:
+          path: native/tvconv/build/cache
+          key: tvconv-tizen-${{ hashFiles('native/tvconv/build.py') }}
+      - name: Build
+        run: python3 native/tvconv/build.py tizen-arm dist/tizen-arm
+      - name: Look inside
+        run: |
+          lib=dist/tizen-arm/libvyse_tvconv.so
+          file "$lib"
+          ls -l "$lib"
+          exported="$(readelf --dyn-syms -W "$lib" | awk '$5=="GLOBAL" && $7!="UND" {print $8}' | sort)"
+          echo "$exported"
+          for sym in vtc_start vtc_probe vtc_open vtc_close vtc_status vtc_subtitles vtc_log vtc_free; do
+            grep -qx "$sym" <<<"$exported" || { echo "missing $sym"; exit 1; }
+          done
+          if grep -vq '^vtc_' <<<"$exported"; then echo "exports more than vtc_*"; exit 1; fi
+          needed="$(readelf -d "$lib" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+          echo "needs: $needed"
+          for n in $needed; do
+            case "$n" in libc.so.6|libm.so.6|libpthread.so.0|libdl.so.2|ld-linux.so.3|libgcc_s.so.1) ;; *) echo "needs $n"; exit 1 ;; esac
+          done
+          readelf -A "$lib" | grep -E 'Tag_ABI_VFP_args|Tag_FP_arch|Tag_Advanced_SIMD_arch' || true
+          if readelf -A "$lib" | grep -q 'Tag_ABI_VFP_args: VFP registers'; then echo "hard-float calls: wrong for Tizen"; exit 1; fi
+          (cd dist/tizen-arm && zip -q -X ../vyse-tvconv-tizen-arm.zip libvyse_tvconv.so && sha256sum ../vyse-tvconv-tizen-arm.zip)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vyse-tvconv-tizen
+          path: dist/vyse-tvconv-tizen-arm.zip
+          retention-days: 7

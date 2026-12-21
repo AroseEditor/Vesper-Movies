@@ -1,0 +1,210 @@
+name: vyse_tv
+description: "Vesper Movies - multi-device movies, anime, manga, novels and reels (a fork of VyseTV)"
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+# The following defines the version and build number for your application.
+# A version number is three numbers separated by dots, like 1.2.43
+# followed by an optional build number separated by a +.
+# Both the version and the builder number may be overridden in flutter
+# build by specifying --build-name and --build-number, respectively.
+# In Android, build-name is used as versionName while build-number used as versionCode.
+# Read more about Android versioning at https://developer.android.com/studio/publish/versioning
+# In iOS, build-name is used as CFBundleShortVersionString while build-number is used as CFBundleVersion.
+# Read more about iOS versioning at
+# https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
+# In Windows, build-name is used as the major, minor, and patch parts
+# of the product and file versions while build-number is used as the build suffix.
+version: 1.00.0+1
+
+environment:
+  sdk: ^3.13.1
+
+# Dependencies specify other packages that your package needs in order to work.
+# To automatically upgrade your package dependencies to the latest versions
+# consider running `flutter pub upgrade --major-versions`. Alternatively,
+# dependencies can be manually updated by changing the version numbers below to
+# the latest version available on pub.dev. To see which dependencies have newer
+# versions available, run `flutter pub outdated`.
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # The following adds the Cupertino Icons font to your application.
+  # Use with the CupertinoIcons class for iOS style icons.
+  cupertino_icons: ^1.0.8
+  # The player (lib/mpv) needs these
+  audioplayers: ^6.5.1 # party alert tones (keeps them off the mpv cores)
+  collection: ^1.18.0
+  freezed_annotation: ^3.1.0
+  path: ^1.9.0
+  screen_retriever: ^0.2.2 # desktop mini player (picture-in-picture) placement
+  # Plex / Jellyfin / Emby (lib/media_servers, from upstream)
+  clock: ^1.1.2
+  connectivity_plus: ^7.3.1
+  device_info_plus: ^12.4.0
+  duration: ^4.0.3
+  flutter_cache_manager: ^3.4.6
+  intl: ^0.20.2
+  json_annotation: ^4.12.0
+  logger: ^2.8.0
+  package_info_plus: ^9.0.1
+  string_similarity: ^2.2.0
+  unorm_dart: ^0.3.2
+  uuid: ^4.6.0
+  web_socket_channel: ^3.0.1
+  xml: ^7.0.1
+  # EPUB books of your own in Novels are zip files (lib/data/novel/local_epub.dart); it was
+  # already here, brought in by other packages
+  archive: ^4.0.0
+  wakelock_plus: ^1.3.3 # keeps the screen on during playback (media_kit used to)
+  http: ^1.6.0
+  cached_network_image: ^4.0.6
+  flutter_svg: ^2.3.2
+  window_manager: ^0.5.2
+  url_launcher: ^6.3.3
+  html: ^0.15.5
+  shared_preferences: ^2.3.3
+  # (registered by hand on an Apple TV, where Flutter's tool writes no plugin registrant: lib/core/platform/apple_tv.dart)
+  shared_preferences_foundation: ^2.5.7
+  # Samsung TVs (Tizen): the TV's own player, Samsung's plugin (lib/mpv/player/platform/player_tizen.dart).
+  # Its only native side is Tizen's; on every other platform it is Dart that is never used.
+  video_player_avplay: 0.8.23
+  crypto: ^3.0.5
+  pointycastle: 4.0.0
+  # Telegram: a pure-Dart MTProto client (no native library, every platform). Pinned: its
+  # repository is gone, pub keeps this version. docs/telegram/RESEARCH.md, lib/data/telegram/.
+  mtflute: 0.5.0
+  # Edit on your phone: the QR code a TV shows
+  qr_flutter: ^4.1.0
+  screen_brightness: ^2.1.11
+  pocketbase: ^0.25.3
+  livekit_client: 2.13.2
+  flutter_webrtc: 1.6.3
+  flutter_displaymode: ^0.7.0
+  flutter_foreground_task: ^11.0.3
+  flutter_local_notifications: ^22.3.3
+  # our own torrent engine (TorrServer), kept in the repo rather than fetched from pub
+  torrserver_flutter:
+    path: packages/torrserver_flutter
+  # our own Usenet engine, shipped with the app on every platform (packages/vyse_usenet)
+  vyse_usenet:
+    path: packages/vyse_usenet
+  # whisper.cpp for automatic subtitle sync on macOS and iPhone (packages/vyse_whisper; the
+  # Apple TV app links the same library by hand, the other platforms build it into vysetv_llama)
+  vyse_whisper:
+    path: packages/vyse_whisper
+  path_provider: ^2.1.6
+  flutter_secure_storage: ^10.3.4
+  # (named for lib/core/platform/webos_secrets.dart, which stands in front of the plugin's store on an LG TV)
+  flutter_secure_storage_platform_interface: ^2.1.1
+  flutter_js: ^0.8.7
+  ffi: ^2.2.0
+  # Material You's colours on Android 12+, the accent on Windows and macOS (Settings > Appearance >
+  # Vyse); never asked on a TV
+  dynamic_color: ^1.8.1
+  # Inter, VyseTV's own look's font (Settings > Appearance > Style: VyseTV, on phones and computers)
+  google_fonts: ^9.0.0
+  mobile_scanner: ^7.5.0
+
+dependency_overrides:
+  # Only phones use brightness. This keeps the real Windows part, which talks to the monitor, out.
+  screen_brightness_windows:
+    path: packages/screen_brightness_windows
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  # The "flutter_lints" package below contains a set of recommended lints to
+  # encourage good coding practices. The lint set provided by the package is
+  # activated in the `analysis_options.yaml` file located at the root of your
+  # package. See that file for information about deactivating specific lint
+  # rules and activating additional ones.
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  image_path: "branding/vesper_movies_icon.png"
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  background_color_ios: "#07070f"
+  web:
+    generate: true
+    background_color: "#07080f"
+    theme_color: "#07080f"
+  windows:
+    generate: true
+    icon_size: 256
+  macos:
+    generate: true
+
+# For information on the generic Dart part of this file, see the
+# following page: https://dart.dev/tools/pub/pubspec
+
+# The following section is specific to Flutter packages.
+flutter:
+
+  # The following line ensures that the Material Icons font is
+  # included with your application, so that you can use the icons in
+  # the material Icons class.
+  uses-material-design: true
+
+  assets:
+    - assets/brand/
+    - assets/logos/
+    - assets/avatars/
+    - assets/sounds/
+    - assets/plugins/
+    # upscaling shaders for the player (MIT: Anime4K by bloc97, ArtCNN, NVIDIA Image Scaling)
+    - assets/shaders/anime4k/
+    - assets/shaders/artcnn/
+    - assets/shaders/nvscaler/
+    # Silero's voice detector (MIT, Silero Team; whisper.cpp's ggml file): automatic subtitle
+    # sync hears where people speak with it (lib/data/subtitles/silero_vad.dart)
+    - assets/models/silero/
+    # Go Noto (OFL, from upstream): the default subtitle font; covers almost every script, and the
+    # only fonts libass can reach on Android. The Hangul file fills in Korean syllables.
+    - assets/fonts/
+
+  # An image asset can refer to one or more resolution-specific "variants", see
+  # https://flutter.dev/to/resolution-aware-images
+
+  # For details regarding adding assets from package dependencies, see
+  # https://flutter.dev/to/asset-from-package
+
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: assets/fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Inter-Bold.ttf
+          weight: 700
+    - family: Go Noto Current-Regular
+      fonts:
+        - asset: assets/fonts/go-noto-current-regular.ttf
+
+  # To add custom fonts to your application, add a fonts section here,
+  # in this "flutter" section. Each entry in this list should have a
+  # "family" key with the font family name, and a "fonts" key with a
+  # list giving the asset and other descriptors for the font. For
+  # example:
+  # fonts:
+  #   - family: Schyler
+  #     fonts:
+  #       - asset: fonts/Schyler-Regular.ttf
+  #       - asset: fonts/Schyler-Italic.ttf
+  #         style: italic
+  #   - family: Trajan Pro
+  #     fonts:
+  #       - asset: fonts/TrajanPro.ttf
+  #       - asset: fonts/TrajanPro_Bold.ttf
+  #         weight: 700
+  #
+  # For details regarding fonts from package dependencies,
+  # see https://flutter.dev/to/font-from-package

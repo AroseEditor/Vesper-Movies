@@ -1,0 +1,15 @@
+LIBSYSTEMD_221 {
+  global:
+    sd_event_new;
+    sd_event_unref;
+    sd_event_add_io;
+    sd_event_add_time;
+    sd_event_add_defer;
+    sd_event_loop;
+    sd_event_exit;
+    sd_event_source_set_enabled;
+    sd_event_source_set_time;
+    sd_event_source_unref;
+  local:
+    *;
+};
