@@ -46,6 +46,7 @@ func setError(err error) {
 	}
 }
 
+//export VyseUsenetStart
 func VyseUsenetStart(bootstrap *C.char) C.int {
 	mu.Lock()
 	defer mu.Unlock()
@@ -60,6 +61,7 @@ func VyseUsenetStart(bootstrap *C.char) C.int {
 	return C.int(port)
 }
 
+//export VyseUsenetStop
 func VyseUsenetStop() {
 	mu.Lock()
 	defer mu.Unlock()
@@ -72,6 +74,7 @@ func VyseUsenetStop() {
 	current = nil
 }
 
+//export VyseUsenetError
 func VyseUsenetError() *C.char { return lastErr }
 
 func start(raw []byte) (int, error) {
