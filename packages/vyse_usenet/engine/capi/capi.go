@@ -1,5 +1,8 @@
 package capi
 
+/*
+#include <stdlib.h>
+*/
 import "C"
 
 import (
