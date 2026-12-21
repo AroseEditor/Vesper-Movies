@@ -7,7 +7,7 @@
   Movies, shows, anime, live TV, music, manga and audiobooks.
 </p>
 
-<p align="center"><sub>A fork of <a href="https://gitlab.com/ayman707-ux/vysetv">VyseTV</a>.</sub></p>
+<p align="center"><sub>A fork of VyseTV.</sub></p>
 
 <p align="center">
   <a href="https://github.com/AroseEditor/Vesper-Movies/releases/latest">Downloads</a> ·
@@ -470,7 +470,7 @@ Pull requests are welcome. Small and focused ones get looked at soonest.
 
 Vesper Movies stands on a lot of other people's work.
 
-- **[VyseTV](https://gitlab.com/ayman707-ux/vysetv)** (GPL-3.0). Vesper Movies is a fork of it: nearly everything below was already credited there, and still is.
+- **VyseTV** (GPL-3.0). Vesper Movies is a fork of it: nearly everything below was already credited there, and still is.
 - **[Plezy](https://github.com/edde746/plezy)** (GPL-3.0), by edde746. VyseTV's player, its Plex, Jellyfin and Emby engine and the base of its TV remote navigation are adapted from Plezy: the Dart player in `lib/mpv`, the native players for every platform, the engine under `lib/media_servers`, and parts of `lib/dpad`. Neither VyseTV nor Vesper Movies is affiliated with Plezy or uses its name or logo.
 - **[flutter-plezy](https://github.com/edde746/flutter-plezy)**, the patched Flutter engine for Windows, and **[mpv-build](https://github.com/edde746/mpv-build)**, the libmpv builds the players link against.
 - **[mpv](https://mpv.io/)**, **FFmpeg** and **libass**, which do the actual playing.
