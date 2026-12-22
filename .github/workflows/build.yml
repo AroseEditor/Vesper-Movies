@@ -52,8 +52,8 @@ jobs:
           echo "Building: ${pick:-nothing} (release: $release)"
           echo "release=$release" >> "$GITHUB_OUTPUT"
           has() { case " $pick " in *" all "*|*" $1 "*) return 0 ;; esac; return 1; }
-          x64='{"arch":"x64","runner":"ubuntu-22.04","channel":"stable","triplet":"x86_64-linux-gnu","appimage":"x86_64"}'
-          arm64='{"arch":"arm64","runner":"ubuntu-22.04-arm","channel":"master","triplet":"aarch64-linux-gnu","appimage":"aarch64"}'
+          x64='{"arch":"x64","runner":"ubuntu-24.04","channel":"stable","triplet":"x86_64-linux-gnu","appimage":"x86_64"}'
+          arm64='{"arch":"arm64","runner":"ubuntu-24.04-arm","channel":"master","triplet":"aarch64-linux-gnu","appimage":"aarch64"}'
           list=""
           if has linux || has linux-x64; then list="$x64"; fi
           if has linux || has linux-arm64; then list="${list:+$list,}$arm64"; fi
@@ -994,23 +994,33 @@ jobs:
   release:
     name: Publish the GitHub release
     needs: [plan, linux, macos, ios, android, windows, webos, tizen, tvos]
-    if: |
-      always() &&
-      needs.plan.outputs.release == 'true' &&
-      needs.linux.result == 'success' &&
-      needs.macos.result == 'success' &&
-      needs.ios.result == 'success' &&
-      needs.android.result == 'success' &&
-      needs.windows.result == 'success'
+    if: ${{ always() && needs.plan.outputs.release == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - name: Count how many of the 5 main platforms built
+        id: gate
+        run: |
+          n=0
+          for r in "${{ needs.linux.result }}" "${{ needs.macos.result }}" "${{ needs.ios.result }}" "${{ needs.android.result }}" "${{ needs.windows.result }}"; do
+            [ "$r" = "success" ] && n=$((n + 1))
+          done
+          echo "$n of 5 main platforms built."
+          if [ "$n" -ge 2 ]; then
+            echo "enough=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Only $n of the 5 main platforms built; need at least 2 to publish a release. Skipping the release."
+            echo "enough=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: ${{ steps.gate.outputs.enough == 'true' }}
       - uses: actions/download-artifact@v4
+        if: ${{ steps.gate.outputs.enough == 'true' }}
         with:
           path: artifacts
       - id: version
+        if: ${{ steps.gate.outputs.enough == 'true' }}
         run: |
           version=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml | head -1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -1023,6 +1033,7 @@ jobs:
           find artifacts -type f -name '*.ipk' -exec cp {} dist/ \;
           ls -la dist
       - name: Build and sign latest.json
+        if: ${{ steps.gate.outputs.enough == 'true' }}
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
@@ -1125,6 +1136,7 @@ jobs:
           cp build/update/latest.json build/update/latest.json.sig dist/
           rm -f "$RUNNER_TEMP/update-signing-key.pem"
       - uses: softprops/action-gh-release@v2
+        if: ${{ steps.gate.outputs.enough == 'true' }}
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: Vesper Movies ${{ steps.version.outputs.version }}
