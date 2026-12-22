@@ -1,5 +1,5 @@
 name: vyse_tv
-description: "Vesper Movies - multi-device movies, anime, manga, novels and reels (a fork of VyseTV)"
+description: "Vesper Movies - multi-device movies, anime, manga, novels and reels "
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.00.0+1
+version: 1.10.0+2
 
 environment:
   sdk: ^3.13.1
@@ -92,7 +92,7 @@ dependencies:
   vyse_usenet:
     path: packages/vyse_usenet
   # whisper.cpp for automatic subtitle sync on macOS and iPhone (packages/vyse_whisper; the
-  # Apple TV app links the same library by hand, the other platforms build it into vysetv_llama)
+  # Apple TV app links the same library by hand, the other platforms build it into _llama)
   vyse_whisper:
     path: packages/vyse_whisper
   path_provider: ^2.1.6
@@ -104,7 +104,7 @@ dependencies:
   # Material You's colours on Android 12+, the accent on Windows and macOS (Settings > Appearance >
   # Vyse); never asked on a TV
   dynamic_color: ^1.8.1
-  # Inter, VyseTV's own look's font (Settings > Appearance > Style: VyseTV, on phones and computers)
+  # Inter, 's own look's font (Settings > Appearance > Style: , on phones and computers)
   google_fonts: ^9.0.0
   mobile_scanner: ^7.5.0
 
