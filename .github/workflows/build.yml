@@ -52,8 +52,8 @@ jobs:
           echo "Building: ${pick:-nothing} (release: $release)"
           echo "release=$release" >> "$GITHUB_OUTPUT"
           has() { case " $pick " in *" all "*|*" $1 "*) return 0 ;; esac; return 1; }
-          x64='{"arch":"x64","runner":"ubuntu-24.04","channel":"stable","triplet":"x86_64-linux-gnu","appimage":"x86_64"}'
-          arm64='{"arch":"arm64","runner":"ubuntu-24.04-arm","channel":"master","triplet":"aarch64-linux-gnu","appimage":"aarch64"}'
+          x64='{"arch":"x64","runner":"ubuntu-22.04","channel":"stable","triplet":"x86_64-linux-gnu","appimage":"x86_64"}'
+          arm64='{"arch":"arm64","runner":"ubuntu-22.04-arm","channel":"master","triplet":"aarch64-linux-gnu","appimage":"aarch64"}'
           list=""
           if has linux || has linux-x64; then list="$x64"; fi
           if has linux || has linux-arm64; then list="${list:+$list,}$arm64"; fi
