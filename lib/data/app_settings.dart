@@ -126,7 +126,7 @@ class AppSettings {
   static final p2pStreaming = Setting<bool>('play.p2p', false);
 
   static final sourceOrder = Setting<String>('sources.order', '');
-  static final sourcesOff = Setting<String>('sources.off', '');
+  static final sourcesOff = Setting<String>('sources.off', 'framextv');
   static final sourcesAllAtOnce = Setting<bool>('device.sourcesAllAtOnce', true);
 
   static final trackAniList = Setting<bool>('trackers.anilist', true);
